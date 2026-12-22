@@ -13,7 +13,7 @@ const defaultCacheTtlMs = 5_000;
 const defaultRateLimitWindowMs = 60_000;
 /** One trade needs a fresh check to review and another to send, beside the app's own
  * account refreshes. Six a minute refused people who simply tried again. */
-const defaultPerSubjectLimit = 30;
+const defaultPerSubjectLimit = 20;
 const defaultGlobalLimit = 300;
 const defaultMaxTrackedSubjects = 2_048;
 const defaultMaxCachedSubjects = 512;

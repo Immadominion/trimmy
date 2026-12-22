@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { BoundedSolanaRpc } from './solana-rpc-client.js';
 import type { ExistingPracticeAccountAuthentication } from './practice-session-routes.js';
 import type { PracticeIdentity } from './practice-identity.js';
+import { RequestBudget } from './request-budget.js';
 import { PrivyLinkedIdentityError } from './privy-linked-identities.js';
 import type { PrivyLinkedIdentityResolution } from './privy-linked-identities.js';
 import type {WalletTransferStore, StoredTransfer} from './wallet-transfer-store.js';
@@ -509,18 +510,10 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
     adapters.fundingEnabled === true && adapters.service.fundingReceiptsAvailable;
   // Bounded per-account and global budgets, before fresh Privy/RPC work. The
   // status budget permits foreground polling while containing arbitrary probes.
-  const budgets = new Map<string, {startedAt: number; count: number}>();
-  const globalBudgets = {preview: {startedAt: 0, count: 0}, status: {startedAt: 0, count: 0}};
-  function fundingBudget(userId: string, kind: 'preview' | 'status'): void {
-    const now = Date.now();
-    for (const [key, value] of budgets) if (now - value.startedAt >= 60_000) budgets.delete(key);
-    const key = `${kind}:${userId}`, value = budgets.get(key) ?? {startedAt: now, count: 0};
-    const global = globalBudgets[kind];
-    if (now - global.startedAt >= 60_000) { global.startedAt = now; global.count = 0; }
-    if ((!budgets.has(key) && budgets.size >= 2048) || value.count >= (kind === 'preview' ? 6 : 30) ||
-        global.count >= (kind === 'preview' ? 120 : 600)) fail('TRANSFER_BUSY');
-    value.count++; global.count++; budgets.set(key, value);
-  }
+  const budgets = {preview: new RequestBudget({perKey: 6, global: 120}), status: new RequestBudget({perKey: 30, global: 600}),
+    // The app asks about a sent transfer every two seconds.
+    transferStatus: new RequestBudget({perKey: 60, global: 1_200})};
+  const spend = (kind: keyof typeof budgets, userId: string) => { if (!budgets[kind].take(userId)) fail('TRANSFER_BUSY'); };
   async function run<T>(request: FastifyRequest, reply: FastifyReply, operation: (user: string, wallet: string) => Promise<T>, financial: boolean) {
     reply.header('cache-control', 'no-store');
     if (!adapters || financial && adapters.executionEnabled === false) return reply.code(503).send({code: 'TRANSFER_UNAVAILABLE'});
@@ -528,8 +521,8 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
     try {
       const account = await adapters.authenticate(request);
       if (!account) return reply.code(401).send({code: 'ACCOUNT_REQUIRED'});
-      if (request.routeOptions.url === WALLET_FUNDING_ROUTES.preview) fundingBudget(account.userId, 'preview');
-      if (request.routeOptions.url === WALLET_FUNDING_ROUTES.status) fundingBudget(account.userId, 'status');
+      if (request.routeOptions.url === WALLET_FUNDING_ROUTES.preview) spend('preview', account.userId);
+      if (!financial) spend(request.routeOptions.url === WALLET_FUNDING_ROUTES.status ? 'status' : 'transferStatus', account.userId);
       // Money only moves after a fresh wallet check. Repeated status reads share a recent one.
       const identity = financial ? await adapters.identities.resolveFresh(account.identity) : await adapters.identities.resolve(account.identity);
       if (identity.subject !== account.identity.subject || identity.embeddedSolanaWallet.status !== 'candidate') return fail('WALLET_REQUIRED');

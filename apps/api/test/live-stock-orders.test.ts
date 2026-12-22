@@ -233,19 +233,20 @@ test('the buy cap returns an explicit limit error before reading providers or sp
  const adapters={authenticate:async()=>({userId:'user',identity:{subject:'did:privy:test'}}),
   identities:{resolveFresh:async()=>({subject:'did:privy:test',embeddedSolanaWallet:{status:'candidate',address:wallet}})},service,
  } as unknown as LiveStockAdapters;
- const app=Fastify();registerLiveStockRoutes(app,adapters);
- try {
+ // One server per stock: a person's quotes are limited per minute.
   // Sells are bounded by holdings and each order's market price check, not a per-token cap.
   for(const asset of STOCK_TRADING_ASSETS)for(const side of ['buy'] as const) {
+   const app=Fastify();registerLiveStockRoutes(app,adapters);
+   try {
    const cap=BigInt(asset.maxBuyInputRaw);
    for(const amountRaw of [String(cap+1n),String(cap*10n)]) {
    const input={assetId:asset.assetId,variantMint:asset.mint,side,amountRaw};
    await assert.rejects(service.preview('user',wallet,input),{code:'TRADE_LIMIT'});
    const response=await app.inject({method:'POST',url:'/v1/trading/preview',payload:input});
    assert.equal(response.statusCode,409);assert.deepEqual(response.json(),{code:'TRADE_LIMIT'});
-  }}
+   }}finally{await app.close();}
+  }
   assert.equal(reads,0);
- }finally{await app.close();}
 });
 
 
@@ -431,7 +432,7 @@ test('checking on a trade never spends the account check budget, and a spent bud
  } as unknown as LiveStockAdapters;
  const app=Fastify();registerLiveStockRoutes(app,adapters);
  try {
-  for(let poll=0;poll<40;poll++)for(const url of ['/v1/trading/order','/v1/trading/order/12345678-1234-4567-8123-123456789abc'])
+  for(let poll=0;poll<20;poll++)for(const url of ['/v1/trading/order','/v1/trading/order/12345678-1234-4567-8123-123456789abc'])
    assert.equal((await app.inject(url)).statusCode,200);
   assert.equal(checks,0);
   const asset=STOCK_TRADING_ASSETS[0]!;
@@ -441,5 +442,27 @@ test('checking on a trade never spends the account check budget, and a spent bud
    assert.equal(response.statusCode,429);assert.deepEqual(response.json(),{code:'LIVE_BUSY'});assert.equal(response.headers['retry-after'],'3');
   }
   assert.equal(checks,2);
+ }finally{await app.close();}
+});
+
+test('status and quote requests have their own per-person limits, taken before any provider work',async()=>{
+ const f=fixture();let lookups=0,checks=0,user='one';
+ const adapters={authenticate:async()=>({userId:user,identity:{subject:'did:privy:test'}}),
+  identities:{resolveFresh:async()=>{checks++;return {subject:'did:privy:test',embeddedSolanaWallet:{status:'candidate',address:f.order.wallet}};}},
+  service:{status:async()=>{lookups++;return null;},preview:async()=>null,execute:async()=>null},
+ } as unknown as LiveStockAdapters;
+ const app=Fastify();registerLiveStockRoutes(app,adapters);
+ const asset=STOCK_TRADING_ASSETS[0]!;
+ const preview=()=>app.inject({method:'POST',url:'/v1/trading/preview',payload:{assetId:asset.assetId,variantMint:asset.mint,side:'buy',amountRaw:'1000000'}});
+ try {
+  for(let poll=0;poll<60;poll++)assert.equal((await app.inject('/v1/trading/order')).statusCode,200);
+  const refused=await app.inject('/v1/trading/order');
+  assert.deepEqual([refused.statusCode,refused.json(),refused.headers['retry-after'],lookups],[429,{code:'LIVE_BUSY'},'3',60]);
+  for(let quote=0;quote<12;quote++)assert.equal((await preview()).statusCode,200);
+  assert.equal((await preview()).statusCode,429);assert.equal(checks,12);
+  // Neither limit stops a signed trade from being sent, nor touches anyone else.
+  const execute=await app.inject({method:'POST',url:'/v1/trading/execute',payload:{id:'12345678-1234-4567-8123-123456789abc',reviewDigest:'a'.repeat(64),signedTransaction:f.signed}});
+  assert.equal(execute.statusCode,200);assert.equal(checks,13);
+  user='two';assert.equal((await app.inject('/v1/trading/order')).statusCode,200);assert.equal((await preview()).statusCode,200);
  }finally{await app.close();}
 });

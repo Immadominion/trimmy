@@ -168,6 +168,9 @@ describe('wallet transfer routes', () => {
       const preview = await app.inject({method: 'POST', url: '/v1/wallet/transfers/preview',
         payload: {asset: 'USDC', destination: keypair().wallet, amountRaw: '1000000'}});
       assert.deepEqual([preview.statusCode, preview.json(), preview.headers['retry-after'], shared, fresh], [429, {code: 'TRANSFER_BUSY'}, '3', 1, 1]);
+      for (let poll = 1; poll < 60; poll++) assert.equal((await app.inject('/v1/wallet/transfers/recovery')).statusCode, 200);
+      const refused = await app.inject('/v1/wallet/transfers/recovery');
+      assert.deepEqual([refused.statusCode, refused.json(), shared], [429, {code: 'TRANSFER_BUSY'}, 60]);
     } finally { await app.close(); }
   });
 });

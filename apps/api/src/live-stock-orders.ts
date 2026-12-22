@@ -3,6 +3,7 @@ import {address, getAddressEncoder, getBase58Decoder, getTransactionDecoder, get
 import type {Pool} from 'pg';
 import type {FastifyInstance, FastifyRequest, FastifyReply} from 'fastify';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
+import {RequestBudget} from './request-budget.js';
 import type {PrivyLinkedIdentityResolution} from './privy-linked-identities.js';
 import type {PracticeIdentity} from './practice-identity.js';
 import {STOCK_ASSET_ID_PATTERN,STOCK_MINT_PATTERN,STOCK_TRADING_ASSETS,findStockTradingAsset,findStockTradingAssetByMint,stockTradingAssets} from './stock-trading-catalog.js';
@@ -468,11 +469,16 @@ function publicOrder(order:LiveOrder|null) {
 }
 export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockAdapters) {
  const noQuery={type:'object',additionalProperties:false,properties:{}};
- async function run(request:FastifyRequest,reply:FastifyReply,operation:(user:string,wallet:string)=>Promise<LiveOrder|null>,financial=false) {
+ // Taken before any wallet check or RPC read. Quotes stop short of a person's
+ // wallet check budget, which leaves room to send a signed trade.
+ const budgets={status:new RequestBudget({perKey:60,global:1_200}),preview:new RequestBudget({perKey:12,global:240})};
+ async function run(request:FastifyRequest,reply:FastifyReply,operation:(user:string,wallet:string)=>Promise<LiveOrder|null>,kind:'status'|'preview'|'execute'='status') {
+  const financial=kind!=='status';
   reply.header('cache-control','no-store');
   if(!adapters || financial && !liveStockExecutionEnabled(adapters))return reply.code(503).send({code:'LIVE_UNAVAILABLE'});
   try {
    const account=await adapters.authenticate(request);if(!account)return reply.code(401).send({code:'ACCOUNT_REQUIRED'});
+   if(kind!=='execute' && !budgets[kind].take(account.userId))fail('LIVE_BUSY');
    // Looking up an order needs the account only. The app asks every few seconds while
    // a trade confirms, so a wallet check each time would exhaust that person's budget.
    if(!financial)return {order:publicOrder(await operation(account.userId,''))};
@@ -530,6 +536,6 @@ export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockA
  app.get<{Params:{id:string}}>('/v1/trading/order/:id',{schema:{querystring:noQuery,params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}}}},(request,reply)=>run(request,reply,user=>adapters!.service.status(user,request.params.id)));
  app.get('/v1/trading/order',{schema:{querystring:noQuery}},(request,reply)=>run(request,reply,user=>adapters!.service.status(user)));
  app.post<{Body:StockEstimateInput&{termsAccepted?:StockTermsAcceptance}}>('/v1/trading/preview',{bodyLimit:2048,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['assetId','variantMint','side','amountRaw'],properties:{assetId:{type:'string',maxLength:100,pattern:STOCK_ASSET_ID_PATTERN.source},variantMint:{type:'string',pattern:STOCK_MINT_PATTERN.source},side:{enum:['buy','sell']},amountRaw:{type:'string',pattern:'^[1-9][0-9]{0,19}$'},
-   termsAccepted:{type:'object',additionalProperties:false,required:['issuerId','version'],properties:{issuerId:{enum:[...STOCK_ISSUER_IDS]},version:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}}}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.preview(user,wallet,request.body),true));
- app.post<{Body:{id:string;reviewDigest:string;signedTransaction:string}}>('/v1/trading/execute',{bodyLimit:4096,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['id','reviewDigest','signedTransaction'],properties:{id:{type:'string',format:'uuid'},reviewDigest:{type:'string',pattern:'^[0-9a-f]{64}$'},signedTransaction:{type:'string',minLength:88,maxLength:1644,pattern:'^[A-Za-z0-9+/]+={0,2}$'}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.execute(user,wallet,request.body.id,request.body.reviewDigest,request.body.signedTransaction),true));
+   termsAccepted:{type:'object',additionalProperties:false,required:['issuerId','version'],properties:{issuerId:{enum:[...STOCK_ISSUER_IDS]},version:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}}}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.preview(user,wallet,request.body),'preview'));
+ app.post<{Body:{id:string;reviewDigest:string;signedTransaction:string}}>('/v1/trading/execute',{bodyLimit:4096,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['id','reviewDigest','signedTransaction'],properties:{id:{type:'string',format:'uuid'},reviewDigest:{type:'string',pattern:'^[0-9a-f]{64}$'},signedTransaction:{type:'string',minLength:88,maxLength:1644,pattern:'^[A-Za-z0-9+/]+={0,2}$'}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.execute(user,wallet,request.body.id,request.body.reviewDigest,request.body.signedTransaction),'execute'));
 }
