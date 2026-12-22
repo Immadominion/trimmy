@@ -92,6 +92,11 @@ class _Sessions implements WalletSessionStore {
   Future<void> write(WalletSession session) async => value = session;
   @override
   Future<void> clear() async => value = null;
+  bool owed = false;
+  @override
+  Future<bool> providerSignOutOwed() async => owed;
+  @override
+  Future<void> setProviderSignOutOwed(bool value) async => owed = value;
 }
 
 class _Store implements PracticeSyncStore {

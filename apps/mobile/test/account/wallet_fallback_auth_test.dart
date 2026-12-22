@@ -83,7 +83,10 @@ class Provider
   Future<void> signOut() async {
     calls.add('signOut');
     emit(const PracticeAuthState.signedOut());
+    if (signOutFails) throw const PracticeAuthException('offline');
   }
+
+  bool signOutFails = false;
 
   @override
   Future<String> signReviewedTransaction({
@@ -160,7 +163,7 @@ class Wallet implements OwnWallet {
 class Store implements WalletSessionStore {
   Store([this.session]);
   WalletSession? session;
-  bool broken = false;
+  bool broken = false, owed = false;
   void _check() {
     if (broken) throw StateError('storage');
   }
@@ -181,6 +184,18 @@ class Store implements WalletSessionStore {
   Future<void> clear() async {
     _check();
     session = null;
+  }
+
+  @override
+  Future<bool> providerSignOutOwed() async {
+    _check();
+    return owed;
+  }
+
+  @override
+  Future<void> setProviderSignOutOwed(bool value) async {
+    _check();
+    owed = value;
   }
 }
 
@@ -306,6 +321,22 @@ void main() {
       expect(await auth.signInWithWallet(), PracticeSignInResult.signedIn);
       expect(auth.state, const PracticeAuthState.signedIn('solana:$mine'));
       expect(provider.calls, ['initialize']);
+    });
+
+    test('its own buttons stop waiting and say so', () async {
+      provider.start = () => Completer<void>().future;
+      build(const Duration(milliseconds: 20));
+      await auth.initialize();
+      expect(
+        await auth.signInWithOAuth(PracticeOAuthProvider.google),
+        PracticeSignInResult.failed,
+      );
+      expect(
+        await auth.sendEmailCode('a@example.test'),
+        PracticeEmailCodeResult.failed,
+      );
+      expect(provider.calls, isNot(contains('signIn')));
+      expect(await auth.signInWithWallet(), PracticeSignInResult.signedIn);
     });
 
     test('nothing it says later replaces the wallet account', () async {
@@ -515,6 +546,88 @@ void main() {
       store.broken = true;
       await expectLater(auth.signOut(), throwsA(isA<PracticeAuthException>()));
     });
+  });
+
+  group('a sign-out the provider missed', () {
+    void holdsAlice() =>
+        provider.start = () async =>
+            provider.emit(const PracticeAuthState.signedIn(privy));
+
+    Future<void> signOutWhileDown() async {
+      provider.start = () => Completer<void>().future;
+      provider.signOutFails = true;
+      build(const Duration(milliseconds: 20));
+      await auth.initialize();
+      await auth.signInWithWallet();
+      await auth.signOut();
+      expect(store.owed, isTrue);
+      provider = Provider();
+    }
+
+    test('is kept: the older account never comes back', () async {
+      await signOutWhileDown();
+      holdsAlice();
+      build();
+      await auth.initialize();
+      expect(auth.state, const PracticeAuthState.signedOut());
+      expect(seen, isNot(contains(const PracticeAuthState.signedIn(privy))));
+      expect(provider.calls, contains('signOut'));
+      // One accepted sign-out proves nothing. The next start does.
+      expect(store.owed, isTrue);
+
+      provider = Provider();
+      build();
+      await auth.initialize();
+      expect(provider.calls, isNot(contains('signOut')));
+      expect(store.owed, isFalse);
+    });
+
+    test('is kept when the provider answers late', () async {
+      await signOutWhileDown();
+      provider.start = () => Completer<void>().future;
+      build(const Duration(milliseconds: 20));
+      await auth.initialize();
+      provider.emit(const PracticeAuthState.signedIn(privy));
+      expect(auth.state, const PracticeAuthState.signedOut());
+      expect(provider.calls, contains('signOut'));
+    });
+
+    test('does not touch an account signed in to afterwards', () async {
+      await signOutWhileDown();
+      build();
+      store.owed = true;
+      provider.result = PracticeSignInResult.cancelled;
+      provider.start = () async {};
+      await auth.initialize();
+      await auth.signInWithOAuth(PracticeOAuthProvider.google);
+      expect(store.owed, isTrue, reason: 'cancelling keeps the promise');
+      provider.result = PracticeSignInResult.signedIn;
+      await auth.signInWithOAuth(PracticeOAuthProvider.google);
+      await pumpEventQueue();
+      expect(auth.state, const PracticeAuthState.signedIn(privy));
+      expect(provider.calls, isNot(contains('signOut')));
+      expect(store.owed, isFalse);
+
+      provider = Provider();
+      holdsAlice();
+      build();
+      await auth.initialize();
+      expect(auth.state, const PracticeAuthState.signedIn(privy));
+    });
+  });
+
+  test('signing in again ends the wallet session it replaces', () async {
+    build();
+    await auth.initialize();
+    await auth.signInWithWallet();
+    final second = 'tw1_${'B' * 43}';
+    answers['session'] = () => json({...opened(), 'credential': second});
+    expect(await auth.signInWithWallet(), PracticeSignInResult.signedIn);
+    await pumpEventQueue();
+    expect(requests.last.url.path, '/v1/auth/wallet/sign-out');
+    expect(requests.last.headers['authorization'], 'Bearer $credential');
+    expect(store.session?.credential, second);
+    expect(auth.usesOwnWallet, isTrue);
   });
 
   test('a provider sign-in that works replaces the wallet account', () async {

@@ -60,6 +60,10 @@ abstract interface class WalletSessionStore {
   Future<WalletSession?> read();
   Future<void> write(WalletSession session);
   Future<void> clear();
+
+  /// Whether a sign-out still has to reach the provider.
+  Future<bool> providerSignOutOwed();
+  Future<void> setProviderSignOutOwed(bool owed);
 }
 
 /// Kept in the phone's protected storage, like the guest desk's credential.
@@ -75,6 +79,7 @@ final class SecureWalletSessionStore implements WalletSessionStore {
           );
 
   static const _key = 'trimmy.wallet_session.v1';
+  static const _owedKey = 'trimmy.provider_sign_out_owed.v1';
   final FlutterSecureStorage _storage;
 
   @override
@@ -94,6 +99,15 @@ final class SecureWalletSessionStore implements WalletSessionStore {
 
   @override
   Future<void> clear() => _storage.delete(key: _key);
+
+  @override
+  Future<bool> providerSignOutOwed() async =>
+      await _storage.read(key: _owedKey) != null;
+
+  @override
+  Future<void> setProviderSignOutOwed(bool owed) => owed
+      ? _storage.write(key: _owedKey, value: '1')
+      : _storage.delete(key: _owedKey);
 }
 
 class WalletSignInChallenge {
@@ -234,7 +248,13 @@ class WalletFallbackAuth
   Future<void>? _initialization;
   PracticeAuthState _state;
   WalletSession? _session;
-  bool _providerSilent = false;
+  bool _providerSilent = false, _providerSigningIn = false;
+
+  /// Signing out of a wallet account promises that nobody is signed in on this
+  /// phone. The provider may be down at that moment and still hold an older
+  /// account, so the promise is kept here, across restarts, until the provider
+  /// opens with nobody signed in.
+  bool _providerSignOutOwed = false, _providerCameBack = false;
   bool _signingIn = false, _signing = false, _closed = false;
   int _generation = 0;
 
@@ -252,7 +272,16 @@ class WalletFallbackAuth
   void _publish() {
     // One result per attempt: nothing the provider says midway is shown.
     if (_closed || _signingIn) return;
-    final session = _session, provider = _provider.state;
+    final session = _session;
+    var provider = _provider.state;
+    if (session == null &&
+        _providerSignOutOwed &&
+        !_providerSigningIn &&
+        provider.status == PracticeAuthStatus.signedIn) {
+      _providerCameBack = true;
+      unawaited(_provider.signOut().catchError((Object _) {}));
+      provider = const PracticeAuthState.signedOut();
+    }
     final next = session != null
         ? PracticeAuthState.signedIn(session.subject)
         : _providerSilent && provider.status == PracticeAuthStatus.initializing
@@ -268,14 +297,17 @@ class WalletFallbackAuth
 
   Future<void> _initialize() async {
     if (_closed) return;
-    _subscription = _provider.changes.listen((_) => _publish());
     WalletSession? stored;
     try {
+      _providerSignOutOwed = await _store.providerSignOutOwed();
       stored = await _store.read();
     } catch (_) {
       // Unreadable storage holds no usable session.
     }
-    if (_closed || _session != null) return;
+    if (_closed) return;
+    // After the read above, so an owed sign-out is known before the first event.
+    _subscription = _provider.changes.listen((_) => _publish());
+    if (_session != null) return;
     if (!_signingIn && stored != null) {
       if (_now().isBefore(stored.expiresAt)) {
         _session = stored;
@@ -294,6 +326,31 @@ class WalletFallbackAuth
       _providerSilent = true;
     }
     _publish();
+    if (_providerSignOutOwed &&
+        !_providerCameBack &&
+        _provider.state.status == PracticeAuthStatus.signedOut) {
+      await _oweProviderSignOut(false);
+    }
+  }
+
+  Future<void> _oweProviderSignOut(bool owed) async {
+    _providerSignOutOwed = owed;
+    try {
+      await _store.setProviderSignOutOwed(owed);
+    } catch (_) {
+      // Still kept until the app closes.
+    }
+  }
+
+  /// Whether the provider can take a request. One that never answers would
+  /// leave the person waiting on a button forever.
+  Future<bool> _providerAnswers() async {
+    try {
+      await _provider.initialize().timeout(_providerWait);
+      return true;
+    } on TimeoutException {
+      return false;
+    }
   }
 
   @override
@@ -329,7 +386,12 @@ class WalletFallbackAuth
         unawaited(_forget(session).catchError((Object _) {}));
         return PracticeSignInResult.sessionChanged;
       }
+      final previous = _session;
       _session = session;
+      if (previous != null && previous.credential != session.credential) {
+        // Replaced, so nothing on this phone could end it later.
+        unawaited(_client.close(previous.credential).catchError((Object _) {}));
+      }
       return PracticeSignInResult.signedIn;
     } on MobileWalletException catch (error) {
       return switch (error.code) {
@@ -349,15 +411,29 @@ class WalletFallbackAuth
   Future<PracticeSignInResult> _withProvider(
     Future<PracticeSignInResult> Function() attempt,
   ) async {
-    if (_signingIn) return PracticeSignInResult.unavailable;
-    final result = await attempt();
-    final session = _session;
-    if (session != null && result == PracticeSignInResult.signedIn) {
-      _session = null;
-      unawaited(_forget(session).catchError((Object _) {}));
+    if (_signingIn || _providerSigningIn) {
+      return PracticeSignInResult.unavailable;
     }
+    if (!await _providerAnswers()) return PracticeSignInResult.failed;
+    // An older account the provider still held is out before a new one is in.
     _publish();
-    return result;
+    _providerSigningIn = true;
+    try {
+      final result = await attempt();
+      final session = _session;
+      if (result == PracticeSignInResult.signedIn) {
+        // Chosen by the person just now, so no earlier sign-out applies to it.
+        if (_providerSignOutOwed) unawaited(_oweProviderSignOut(false));
+        if (session != null) {
+          _session = null;
+          unawaited(_forget(session).catchError((Object _) {}));
+        }
+      }
+      return result;
+    } finally {
+      _providerSigningIn = false;
+      _publish();
+    }
   }
 
   @override
@@ -374,8 +450,10 @@ class WalletFallbackAuth
   );
 
   @override
-  Future<PracticeEmailCodeResult> sendEmailCode(String email) =>
-      _provider.sendEmailCode(email);
+  Future<PracticeEmailCodeResult> sendEmailCode(String email) async =>
+      await _providerAnswers()
+      ? _provider.sendEmailCode(email)
+      : PracticeEmailCodeResult.failed;
 
   /// Ends it on this phone and on the server. Either one is enough to make it
   /// unusable, so only both failing is a failed sign-out.
@@ -401,11 +479,11 @@ class WalletFallbackAuth
       return;
     }
     _session = null;
-    // A provider session left on this phone ends too. Signing out means nobody
-    // is signed in, and it must not come back when the app opens next.
+    final noted = _oweProviderSignOut(true);
     unawaited(_provider.initialize().catchError((Object _) {}));
     unawaited(_provider.signOut().catchError((Object _) {}));
     _publish();
+    await noted;
     await _forget(session);
   }
 
