@@ -87,7 +87,11 @@ void main() {
     );
     account = _Account(repository);
   });
-  Future<void> mount(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> mount(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool card = false,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: productTheme(),
@@ -97,7 +101,12 @@ void main() {
           ).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: Scaffold(body: FundWalletSheet(account: account)),
+        home: Scaffold(
+          body: FundWalletSheet(
+            account: account,
+            cardAvailable: (_) async => card,
+          ),
+        ),
       ),
     );
     await tester.pump();
@@ -127,6 +136,17 @@ void main() {
       await clean(tester);
     },
   );
+  testWidgets('the cash tab stays hidden until card checkout is live', (
+    tester,
+  ) async {
+    await mount(tester);
+    expect(find.text('Cash'), findsNothing);
+    expect(find.byKey(const ValueKey('wallet-deposit-qr')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await mount(tester, card: true);
+    expect(find.text('Cash'), findsOneWidget);
+    await clean(tester);
+  });
   for (final width in [320.0, 390.0]) {
     testWidgets('wallet actions share a row at width $width', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

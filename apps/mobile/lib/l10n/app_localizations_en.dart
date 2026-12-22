@@ -3961,14 +3961,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infoTermsFundingBody =>
-      'Send only supported USDC or SOL to the displayed address on the Solana network. Verify the address and network before sending; a completed blockchain transfer cannot simply be undone by Trimmy. SOL is also needed for network fees. Crossmint card checkout is currently a test environment: its test funds do not fund mainnet trades. Its production availability, payment methods, verification and fees depend on the provider.';
+      'Send only supported USDC or SOL to the displayed address on the Solana network. Verify the address and network before sending; a completed blockchain transfer cannot simply be undone by Trimmy. SOL is also needed for network fees. If card checkout is offered to you, Crossmint runs it, and its availability, payment methods, verification and fees depend on Crossmint.';
 
   @override
   String get infoTermsAccessTitle => 'Account access';
 
   @override
   String get infoTermsAccessBody =>
-      'Protect your sign-in method and review wallet prompts carefully. Never share a private key, recovery phrase or one-time sign-in code with support. This build does not yet provide in-app withdrawals or wallet export. Closing your account does not withdraw assets. Resolve wallet access before closing an account or removing the app from a funded device.';
+      'Protect your sign-in method and review wallet prompts carefully. Never share a private key, recovery phrase or one-time sign-in code with support. You can send assets from your wallet to another Solana address with Send. This version does not export wallet keys. Closing your account does not withdraw assets. Resolve wallet access before closing an account or removing the app from a funded device.';
 
   @override
   String get infoTermsEligibilityTitle => 'Eligibility and other services';

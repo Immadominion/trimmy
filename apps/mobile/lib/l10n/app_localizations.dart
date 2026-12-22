@@ -6457,7 +6457,7 @@ abstract class AppLocalizations {
   /// Terms paragraph about adding money. USDC and SOL are token symbols, Solana and Crossmint are proper nouns. "Mainnet" is Solana's live network. Legal text: translate faithfully and plainly, keep every warning.
   ///
   /// In en, this message translates to:
-  /// **'Send only supported USDC or SOL to the displayed address on the Solana network. Verify the address and network before sending; a completed blockchain transfer cannot simply be undone by Trimmy. SOL is also needed for network fees. Crossmint card checkout is currently a test environment: its test funds do not fund mainnet trades. Its production availability, payment methods, verification and fees depend on the provider.'**
+  /// **'Send only supported USDC or SOL to the displayed address on the Solana network. Verify the address and network before sending; a completed blockchain transfer cannot simply be undone by Trimmy. SOL is also needed for network fees. If card checkout is offered to you, Crossmint runs it, and its availability, payment methods, verification and fees depend on Crossmint.'**
   String get infoTermsFundingBody;
 
   /// Section heading on the Terms page, about protecting sign-in and wallet access.
@@ -6469,7 +6469,7 @@ abstract class AppLocalizations {
   /// Terms paragraph about account and wallet safety. Legal and safety text: translate faithfully and plainly, keep every warning (especially "never share").
   ///
   /// In en, this message translates to:
-  /// **'Protect your sign-in method and review wallet prompts carefully. Never share a private key, recovery phrase or one-time sign-in code with support. This build does not yet provide in-app withdrawals or wallet export. Closing your account does not withdraw assets. Resolve wallet access before closing an account or removing the app from a funded device.'**
+  /// **'Protect your sign-in method and review wallet prompts carefully. Never share a private key, recovery phrase or one-time sign-in code with support. You can send assets from your wallet to another Solana address with Send. This version does not export wallet keys. Closing your account does not withdraw assets. Resolve wallet access before closing an account or removing the app from a funded device.'**
   String get infoTermsAccessBody;
 
   /// Section heading on the Terms page, about who may use real-money features and third-party services.

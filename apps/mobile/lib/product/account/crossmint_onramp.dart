@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../account/account_controller.dart';
+import '../../account/config.dart';
 import '../../account/onramp_wallet_signer.dart';
 import '../../l10n/l10n.dart';
 import '../design/product_theme.dart';
@@ -141,6 +142,24 @@ class CrossmintOnrampClient {
     return value;
   }
 }
+
+/// True only when the server's card checkout takes real payments. A test
+/// checkout, an older server or a failed read keeps the card tab hidden.
+Future<bool> crossmintCardAvailable(AccountController account) async {
+  final origin = PracticeAccountConfig.fromEnvironment().apiUri;
+  if (origin == null || origin.scheme != 'https') return false;
+  final client = CrossmintOnrampClient(origin, account);
+  try {
+    return isLiveCardCheckout(await client.request('capabilities'));
+  } catch (_) {
+    return false;
+  } finally {
+    client.close();
+  }
+}
+
+bool isLiveCardCheckout(Map<String, dynamic> capability) =>
+    capability['enabled'] == true && capability['environment'] == 'production';
 
 class CrossmintOnrampForm extends StatefulWidget {
   const CrossmintOnrampForm({

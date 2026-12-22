@@ -4076,14 +4076,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get infoTermsFundingBody =>
-      'Envía solo USDC o SOL compatibles a la dirección que se muestra, en la red Solana. Verifica la dirección y la red antes de enviar; Trimmy no puede simplemente deshacer una transferencia completada en la blockchain. También necesitas SOL para las comisiones de red. Por ahora, el pago con tarjeta de Crossmint es un entorno de prueba: sus fondos de prueba no sirven para operar en mainnet. Su disponibilidad fuera del entorno de prueba, los métodos de pago, la verificación y las comisiones dependen del proveedor.';
+      'Envía solo USDC o SOL compatibles a la dirección que se muestra, en la red Solana. Verifica la dirección y la red antes de enviar; Trimmy no puede simplemente deshacer una transferencia completada en la blockchain. También necesitas SOL para las comisiones de red. Si te ofrecemos el pago con tarjeta, lo gestiona Crossmint, y su disponibilidad, los métodos de pago, la verificación y las comisiones dependen de Crossmint.';
 
   @override
   String get infoTermsAccessTitle => 'Acceso a la cuenta';
 
   @override
   String get infoTermsAccessBody =>
-      'Protege tu método de inicio de sesión y revisa con cuidado las solicitudes de la billetera. Nunca compartas una clave privada, una frase de recuperación ni un código de inicio de sesión de un solo uso con el equipo de soporte. Esta versión todavía no permite retiros ni exportar la billetera desde la app. Cerrar tu cuenta no retira tus activos. Resuelve el acceso a tu billetera antes de cerrar una cuenta o de eliminar la app de un dispositivo con fondos.';
+      'Protege tu método de inicio de sesión y revisa con cuidado las solicitudes de la billetera. Nunca compartas una clave privada, una frase de recuperación ni un código de inicio de sesión de un solo uso con el equipo de soporte. Puedes enviar activos desde tu billetera a otra dirección de Solana con Enviar. Esta versión no permite exportar las claves de la billetera. Cerrar tu cuenta no retira tus activos. Resuelve el acceso a tu billetera antes de cerrar una cuenta o de eliminar la app de un dispositivo con fondos.';
 
   @override
   String get infoTermsEligibilityTitle => 'Elegibilidad y otros servicios';

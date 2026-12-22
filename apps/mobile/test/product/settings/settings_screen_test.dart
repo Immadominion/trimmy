@@ -396,7 +396,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Last updated 26 September 2026'), findsOneWidget);
+    expect(find.text('Last updated 22 December 2026'), findsOneWidget);
     await _show(tester, 'Privy: https://www.privy.io/privacy-policy');
 
     // A fresh tree, so the French page does not inherit the English scroll position.
@@ -415,7 +415,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Conditions'), findsOneWidget);
     expect(
-      find.text('Dernière mise à jour : 26 septembre 2026'),
+      find.text('Dernière mise à jour : 22 décembre 2026'),
       findsOneWidget,
     );
   });

@@ -25,6 +25,21 @@ class _Account extends ChangeNotifier implements AccountController {
 }
 
 void main() {
+  test('card checkout is offered only once it takes real payments', () {
+    expect(
+      isLiveCardCheckout({'enabled': true, 'environment': 'production'}),
+      isTrue,
+    );
+    for (final capability in <Map<String, dynamic>>[
+      {'enabled': true, 'environment': 'staging'},
+      {'enabled': false, 'environment': 'production'},
+      {'environment': 'production'},
+      {},
+    ]) {
+      expect(isLiveCardCheckout(capability), isFalse);
+    }
+  });
+
   test('checkout pins the official environment and contains no server key', () {
     final order = {
       'environment': 'staging',

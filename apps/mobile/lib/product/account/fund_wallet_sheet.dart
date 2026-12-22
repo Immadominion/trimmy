@@ -17,8 +17,16 @@ import 'incoming_funding_sheet.dart';
 import '../design/product_components.dart';
 
 class FundWalletSheet extends StatefulWidget {
-  const FundWalletSheet({super.key, required this.account});
+  const FundWalletSheet({
+    super.key,
+    required this.account,
+    this.cardAvailable = crossmintCardAvailable,
+  });
   final AccountController account;
+
+  /// Whether card checkout takes real payments. Until it does, only the crypto
+  /// deposit is shown.
+  final Future<bool> Function(AccountController account) cardAvailable;
   @override
   State<FundWalletSheet> createState() => _FundWalletSheetState();
 }
@@ -29,7 +37,7 @@ class _FundWalletSheetState extends State<FundWalletSheet>
 
   /// Creating the wallet failed; the message is built in the app language.
   bool _setupFailed = false;
-  bool _card = false;
+  bool _card = false, _cardAvailable = false;
   bool _externalFunding = false,
       _pendingFunding = false,
       _openingFunding = false;
@@ -44,7 +52,13 @@ class _FundWalletSheetState extends State<FundWalletSheet>
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refresh());
     unawaited(_checkFunding());
+    unawaited(_checkCard());
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => _refresh());
+  }
+
+  Future<void> _checkCard() async {
+    final available = await widget.cardAvailable(widget.account);
+    if (mounted && available) setState(() => _cardAvailable = true);
   }
 
   Future<void> _checkFunding() async {
@@ -202,56 +216,60 @@ class _FundWalletSheetState extends State<FundWalletSheet>
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: ShapeDecoration(
-                  color: const Color(0xFFF3F2F6),
-                  shape: productSquircle(20),
-                ),
-                child: Row(
-                  children: [
-                    for (final card in [false, true])
-                      Expanded(
-                        child: Semantics(
-                          selected: _card == card,
-                          child: GestureDetector(
-                            onTap: () => setState(() {
-                              _card = card;
-                              _setupFailed = false;
-                            }),
-                            child: AnimatedContainer(
-                              duration: productDuration(context, 200),
-                              padding: const EdgeInsets.symmetric(vertical: 13),
-                              decoration: ShapeDecoration(
-                                color: _card == card
-                                    ? Colors.white
-                                    : Colors.transparent,
-                                shape: productSquircle(16),
-                                shadows: _card == card
-                                    ? [
-                                        const BoxShadow(
-                                          color: Color(0x12000000),
-                                          offset: Offset(0, 2),
-                                          blurRadius: 4,
-                                        ),
-                                      ]
-                                    : [],
-                              ),
-                              child: Text(
-                                card ? l10n.fundTabCash : l10n.fundTabCrypto,
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type.titleMedium,
+              if (_cardAvailable) ...[
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: ShapeDecoration(
+                    color: const Color(0xFFF3F2F6),
+                    shape: productSquircle(20),
+                  ),
+                  child: Row(
+                    children: [
+                      for (final card in [false, true])
+                        Expanded(
+                          child: Semantics(
+                            selected: _card == card,
+                            child: GestureDetector(
+                              onTap: () => setState(() {
+                                _card = card;
+                                _setupFailed = false;
+                              }),
+                              child: AnimatedContainer(
+                                duration: productDuration(context, 200),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
+                                decoration: ShapeDecoration(
+                                  color: _card == card
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  shape: productSquircle(16),
+                                  shadows: _card == card
+                                      ? [
+                                          const BoxShadow(
+                                            color: Color(0x12000000),
+                                            offset: Offset(0, 2),
+                                            blurRadius: 4,
+                                          ),
+                                        ]
+                                      : [],
+                                ),
+                                child: Text(
+                                  card ? l10n.fundTabCash : l10n.fundTabCrypto,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.titleMedium,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
               if (address == null) ...[
                 const SizedBox(height: 24),
                 if (wallet?.status == EmbeddedSolanaWalletStatus.missing) ...[
@@ -390,7 +408,9 @@ class _FundWalletSheetState extends State<FundWalletSheet>
                       Expanded(
                         child: ProductButton(
                           key: const ValueKey('copy-deposit-address'),
-                          label: _copied ? l10n.fundAddressCopied : l10n.fundCopyAddress,
+                          label: _copied
+                              ? l10n.fundAddressCopied
+                              : l10n.fundCopyAddress,
                           icon: _copied
                               ? Icons.done_rounded
                               : Icons.copy_rounded,

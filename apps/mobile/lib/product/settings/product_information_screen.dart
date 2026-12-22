@@ -111,7 +111,7 @@ class ProductInformationScreen extends StatelessWidget {
 }
 
 /// When the Terms and Privacy notices last changed.
-final _lastUpdated = DateTime(2026, 9, 26);
+final _lastUpdated = DateTime(2026, 12, 22);
 
 /// "26 September 2026" in English, as the notices have always read; the
 /// reader's long date elsewhere ("26 de septiembre de 2026", "26 septembre

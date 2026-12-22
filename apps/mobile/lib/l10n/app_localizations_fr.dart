@@ -4064,14 +4064,14 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get infoTermsFundingBody =>
-      'Envoie uniquement des USDC ou des SOL pris en charge à l’adresse affichée, sur le réseau Solana. Vérifie l’adresse et le réseau avant d’envoyer ; Trimmy ne peut pas simplement annuler un transfert terminé sur la blockchain. Il te faut aussi des SOL pour les frais de réseau. Pour l’instant, le paiement par carte Crossmint est un environnement de test : ses fonds de test ne financent pas d’opérations sur le mainnet. Sa disponibilité hors test, ses moyens de paiement, la vérification et les frais dépendent du fournisseur.';
+      'Envoie uniquement des USDC ou des SOL pris en charge à l’adresse affichée, sur le réseau Solana. Vérifie l’adresse et le réseau avant d’envoyer ; Trimmy ne peut pas simplement annuler un transfert terminé sur la blockchain. Il te faut aussi des SOL pour les frais de réseau. Si le paiement par carte t’est proposé, il est géré par Crossmint, et sa disponibilité, ses moyens de paiement, la vérification et les frais dépendent de Crossmint.';
 
   @override
   String get infoTermsAccessTitle => 'Accès au compte';
 
   @override
   String get infoTermsAccessBody =>
-      'Protège ta méthode de connexion et lis attentivement les demandes du portefeuille. Ne partage jamais une clé privée, une phrase de récupération ou un code de connexion à usage unique avec l’assistance. Cette version ne permet pas encore les retraits ni l’export du portefeuille dans l’app. Fermer ton compte ne retire pas tes actifs. Règle l’accès à ton portefeuille avant de fermer un compte ou de supprimer l’app d’un appareil approvisionné.';
+      'Protège ta méthode de connexion et lis attentivement les demandes du portefeuille. Ne partage jamais une clé privée, une phrase de récupération ou un code de connexion à usage unique avec l’assistance. Tu peux envoyer des actifs de ton portefeuille vers une autre adresse Solana avec Envoyer. Cette version n’exporte pas les clés du portefeuille. Fermer ton compte ne retire pas tes actifs. Règle l’accès à ton portefeuille avant de fermer un compte ou de supprimer l’app d’un appareil approvisionné.';
 
   @override
   String get infoTermsEligibilityTitle => 'Éligibilité et autres services';

@@ -4070,14 +4070,14 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get infoTermsFundingBody =>
-      'Envie apenas USDC ou SOL compatíveis para o endereço exibido, na rede Solana. Confira o endereço e a rede antes de enviar; uma transferência concluída na blockchain não pode simplesmente ser desfeita pelo Trimmy. Você também precisa de SOL para as taxas de rede. Por enquanto, o checkout com cartão da Crossmint é um ambiente de teste: os fundos de teste não servem para operações na mainnet. A disponibilidade fora do ambiente de teste, as formas de pagamento, a verificação e as taxas dependem do provedor.';
+      'Envie apenas USDC ou SOL compatíveis para o endereço exibido, na rede Solana. Confira o endereço e a rede antes de enviar; uma transferência concluída na blockchain não pode simplesmente ser desfeita pelo Trimmy. Você também precisa de SOL para as taxas de rede. Se o pagamento com cartão for oferecido a você, ele é operado pela Crossmint, e a disponibilidade, as formas de pagamento, a verificação e as taxas dependem da Crossmint.';
 
   @override
   String get infoTermsAccessTitle => 'Acesso à conta';
 
   @override
   String get infoTermsAccessBody =>
-      'Proteja sua forma de entrar e revise com atenção as solicitações da carteira. Nunca compartilhe uma chave privada, frase de recuperação ou código de acesso de uso único com o suporte. Esta versão ainda não oferece saques nem exportação da carteira no app. Encerrar sua conta não saca seus ativos. Resolva o acesso à carteira antes de encerrar uma conta ou remover o app de um dispositivo com saldo.';
+      'Proteja sua forma de entrar e revise com atenção as solicitações da carteira. Nunca compartilhe uma chave privada, frase de recuperação ou código de acesso de uso único com o suporte. Você pode enviar ativos da sua carteira para outro endereço Solana em Enviar. Esta versão não exporta as chaves da carteira. Encerrar sua conta não saca seus ativos. Resolva o acesso à carteira antes de encerrar uma conta ou remover o app de um dispositivo com saldo.';
 
   @override
   String get infoTermsEligibilityTitle => 'Elegibilidade e outros serviços';

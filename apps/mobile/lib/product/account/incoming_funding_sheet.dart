@@ -253,10 +253,7 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
               ],
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  _l10n.incomingKeepSol,
-                  style: type.bodySmall,
-                ),
+                child: Text(_l10n.incomingKeepSol, style: type.bodySmall),
               ),
               ProductButton(
                 label: reviewing
@@ -273,7 +270,10 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                           : null),
               ),
               if (reviewing)
-                TextButton(onPressed: f.edit, child: Text(_l10n.incomingEditAmount)),
+                TextButton(
+                  onPressed: f.edit,
+                  child: Text(_l10n.incomingEditAmount),
+                ),
             ] else if (p == IncomingFundingPhase.approving)
               _status(
                 Icons.open_in_new_rounded,
@@ -393,21 +393,14 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
     ),
   );
   String _error(String code) => switch (code) {
-    'INVALID_AMOUNT' =>
-      _l10n.incomingErrorAmount,
+    'INVALID_AMOUNT' => _l10n.incomingErrorAmount,
     'REVIEW_EXPIRED' => _l10n.incomingErrorExpired,
-    'SOURCE_IS_DESTINATION' =>
-      _l10n.incomingErrorSameWallet,
-    'MOBILE_WALLET_NO_WALLET' =>
-      _l10n.incomingErrorNoWallet,
-    'MOBILE_WALLET_CANCELLED' =>
-      _l10n.incomingErrorCancelled,
-    'INSUFFICIENT_FUNDS' || 'INSUFFICIENT_BALANCE' =>
-      _l10n.incomingErrorFunds,
-    'ACCOUNT_CHANGED' =>
-      _l10n.incomingErrorAccount,
-    'INVALID_REVIEW' || 'REVIEW_MISMATCH' =>
-      _l10n.incomingErrorReview,
+    'SOURCE_IS_DESTINATION' => _l10n.incomingErrorSameWallet,
+    'MOBILE_WALLET_NO_WALLET' => _l10n.incomingErrorNoWallet,
+    'MOBILE_WALLET_CANCELLED' => _l10n.incomingErrorCancelled,
+    'INSUFFICIENT_FUNDS' || 'INSUFFICIENT_BALANCE' => _l10n.incomingErrorFunds,
+    'ACCOUNT_CHANGED' => _l10n.incomingErrorAccount,
+    'INVALID_REVIEW' || 'REVIEW_MISMATCH' => _l10n.incomingErrorReview,
     _ => _l10n.incomingErrorOther,
   };
 }

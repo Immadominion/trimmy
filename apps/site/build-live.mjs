@@ -37,7 +37,7 @@ for (const file of runtimeFiles) {
 }
 await cp(new URL('legal.css', concept), new URL('legal.css', output));
 bytes += (await stat(new URL('legal.css', output))).size;
-for (const path of ['privacy/index.html', 'terms/index.html', '404.html']) {
+for (const path of ['privacy/index.html', 'terms/index.html', 'support/index.html', '404.html']) {
   let html = await readFile(new URL(path, legacy), 'utf8');
   html = html
     .replace('href="/favicon.svg" type="image/svg+xml"', 'href="/assets/mark.png" type="image/png"')
