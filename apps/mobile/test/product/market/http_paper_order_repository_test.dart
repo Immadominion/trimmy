@@ -47,8 +47,10 @@ void main() {
       final repository = HttpPaperOrderRepository(
         client: client,
         baseUri: Uri.parse('https://api.trimmy.test'),
-        accessToken: () async =>
-            const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+        identityToken: () async => const PracticeIdentityToken(
+          accountId: _account,
+          token: 'safe.token',
+        ),
         requestId: () => _request,
       );
 
@@ -95,8 +97,8 @@ void main() {
         }, status: 401),
       ),
       baseUri: Uri.parse('https://api.trimmy.test'),
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'safe.token'),
       requestId: () => _request,
     );
 
@@ -177,8 +179,8 @@ void main() {
     final repository = HttpPaperOrderRepository(
       client: MockClient((_) async => _json(response)),
       baseUri: Uri.parse('https://api.trimmy.test'),
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'safe.token'),
       requestId: () => _request,
     );
 
@@ -259,8 +261,8 @@ void main() {
         }, status: 201);
       }),
       baseUri: Uri.parse('https://api.trimmy.test'),
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'safe.token'),
       requestId: () => _request,
     );
 
@@ -286,8 +288,8 @@ void main() {
             : _json(order),
       ),
       baseUri: Uri.parse('https://api.trimmy.test'),
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'safe.token'),
       requestId: () => _request,
     );
     final quote = await repository.quote(
@@ -324,8 +326,8 @@ void main() {
             : _json(order),
       ),
       baseUri: Uri.parse('https://api.trimmy.test'),
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'safe.token'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'safe.token'),
       requestId: () => _request,
     );
     final quote = await repository.quote(

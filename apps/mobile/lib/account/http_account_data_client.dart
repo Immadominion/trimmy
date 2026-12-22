@@ -21,7 +21,7 @@ class HttpAccountDataClient {
     required http.Client client,
     required Uri baseUri,
     required String accountId,
-    required Future<PracticeAccessToken> Function() accessToken,
+    required Future<PracticeIdentityToken> Function() identityToken,
     Duration timeout = const Duration(seconds: 8),
     bool allowLoopbackForTests = false,
   }) {
@@ -34,7 +34,7 @@ class HttpAccountDataClient {
       client,
       baseUri,
       _configuredAccount(accountId),
-      accessToken,
+      identityToken,
       timeout,
     );
   }
@@ -43,14 +43,14 @@ class HttpAccountDataClient {
     this._client,
     this._baseUri,
     this.accountId,
-    this._accessToken,
+    this._identityToken,
     this._timeout,
   );
 
   final String accountId;
   final http.Client _client;
   final Uri _baseUri;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   final Duration _timeout;
   _Operation? _active;
   bool _closed = false;
@@ -129,9 +129,9 @@ class HttpAccountDataClient {
     bool fresh,
     int? minimumObservedSlot,
   ) async {
-    PracticeAccessToken access;
+    PracticeIdentityToken access;
     try {
-      access = await _accessToken();
+      access = await _identityToken();
     } catch (error) {
       operation.check();
       if (error is PracticeSyncException &&

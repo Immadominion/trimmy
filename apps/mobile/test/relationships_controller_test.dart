@@ -89,7 +89,7 @@ http.Response _json(Object? body, [int status = 200]) => http.Response(
       client: transport,
       baseUri: _base,
       accountId: _account,
-      accessToken: () async => const PracticeAccessToken(
+      identityToken: () async => const PracticeIdentityToken(
         accountId: _account,
         token: 'header.payload.signature',
       ),

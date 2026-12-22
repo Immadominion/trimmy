@@ -45,7 +45,7 @@ Map<String, Object?> errorEnvelope(String code) => {
 
 HttpAccountDataClient _accountClient(
   _Client client, {
-  Future<PracticeAccessToken> Function()? accessToken,
+  Future<PracticeIdentityToken> Function()? identityToken,
   Uri? baseUri,
   String accountId = account,
   Duration timeout = const Duration(seconds: 1),
@@ -54,9 +54,9 @@ HttpAccountDataClient _accountClient(
   client: client,
   baseUri: baseUri ?? origin,
   accountId: accountId,
-  accessToken:
-      accessToken ??
-      () async => const PracticeAccessToken(accountId: account, token: token),
+  identityToken:
+      identityToken ??
+      () async => const PracticeIdentityToken(accountId: account, token: token),
   timeout: timeout,
   allowLoopbackForTests: loopback,
 );
@@ -101,7 +101,7 @@ void main() {
       });
       final reader = _accountClient(
         client,
-        accessToken: () async => PracticeAccessToken(
+        identityToken: () async => PracticeIdentityToken(
           accountId: account.toUpperCase(),
           token: 'fresh-${++tokenCalls}',
         ),
@@ -160,15 +160,15 @@ void main() {
 
   test('wrong accounts and unsafe fresh bearers never reach HTTP', () async {
     for (final credential in [
-      const PracticeAccessToken(accountId: otherAccount, token: token),
-      const PracticeAccessToken(accountId: 'invalid', token: token),
-      const PracticeAccessToken(accountId: account, token: ''),
-      const PracticeAccessToken(accountId: account, token: 'unsafe\nheader'),
+      const PracticeIdentityToken(accountId: otherAccount, token: token),
+      const PracticeIdentityToken(accountId: 'invalid', token: token),
+      const PracticeIdentityToken(accountId: account, token: ''),
+      const PracticeIdentityToken(accountId: account, token: 'unsafe\nheader'),
     ]) {
       final client = _Client((_) async => reply(contextEnvelope()));
       final reader = _accountClient(
         client,
-        accessToken: () async => credential,
+        identityToken: () async => credential,
       );
       await expectLater(
         reader.readContext(),
@@ -183,7 +183,7 @@ void main() {
     final client = _Client((_) async => reply(contextEnvelope()));
     final reader = _accountClient(
       client,
-      accessToken: () async => throw Exception('private $token'),
+      identityToken: () async => throw Exception('private $token'),
     );
     await expectLater(
       reader.readContext(),
@@ -428,16 +428,16 @@ void main() {
   });
 
   test('timeout before a fresh token arrives prevents late dispatch', () async {
-    final delayed = Completer<PracticeAccessToken>();
+    final delayed = Completer<PracticeIdentityToken>();
     final client = _Client((_) async => reply(contextEnvelope()));
     final reader = _accountClient(
       client,
-      accessToken: () => delayed.future,
+      identityToken: () => delayed.future,
       timeout: const Duration(milliseconds: 5),
     );
     await expectLater(reader.readContext(), fails(AccountDataFailure.timeout));
     delayed.complete(
-      const PracticeAccessToken(accountId: account, token: token),
+      const PracticeIdentityToken(accountId: account, token: token),
     );
     await Future<void>.delayed(Duration.zero);
     expect(client.requests, isEmpty);
@@ -500,7 +500,7 @@ void main() {
 
   test('cancel and busy states spend no extra token or request', () async {
     var tokenCalls = 0;
-    final firstToken = Completer<PracticeAccessToken>();
+    final firstToken = Completer<PracticeIdentityToken>();
     final client = _Client(
       (request) async => request.url.path.endsWith('/context')
           ? reply(contextEnvelope())
@@ -508,12 +508,12 @@ void main() {
     );
     final reader = _accountClient(
       client,
-      accessToken: () {
+      identityToken: () {
         tokenCalls++;
         return tokenCalls == 1
             ? firstToken.future
             : Future.value(
-                const PracticeAccessToken(accountId: account, token: token),
+                const PracticeIdentityToken(accountId: account, token: token),
               );
       },
     );
@@ -528,7 +528,7 @@ void main() {
     await firstAssertion;
     expect(await reader.readHoldings(), isA<AccountHoldingsSnapshot>());
     firstToken.complete(
-      const PracticeAccessToken(accountId: otherAccount, token: token),
+      const PracticeIdentityToken(accountId: otherAccount, token: token),
     );
     await Future<void>.delayed(Duration.zero);
     expect(client.requests.length, 1);
@@ -538,9 +538,12 @@ void main() {
   test(
     'close settles a pending token and permanently blocks dispatch',
     () async {
-      final delayed = Completer<PracticeAccessToken>();
+      final delayed = Completer<PracticeIdentityToken>();
       final client = _Client((_) async => reply(contextEnvelope()));
-      final reader = _accountClient(client, accessToken: () => delayed.future);
+      final reader = _accountClient(
+        client,
+        identityToken: () => delayed.future,
+      );
       final pending = reader.readHoldings();
       final assertion = expectLater(
         pending,
@@ -549,7 +552,7 @@ void main() {
       reader.close();
       await assertion;
       delayed.complete(
-        const PracticeAccessToken(accountId: account, token: token),
+        const PracticeIdentityToken(accountId: account, token: token),
       );
       await Future<void>.delayed(Duration.zero);
       expect(client.requests, isEmpty);

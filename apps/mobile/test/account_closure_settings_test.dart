@@ -46,7 +46,7 @@ class _Auth implements PracticeAuth {
   }
 
   @override
-  Future<String?> accessToken({required String expectedSubject}) async =>
+  Future<String?> identityToken({required String expectedSubject}) async =>
       state.subject == expectedSubject ? 'local.test.token' : null;
   @override
   Future<void> close() => events.close();

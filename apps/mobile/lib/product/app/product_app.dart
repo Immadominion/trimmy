@@ -515,7 +515,7 @@ class _ProductExperienceState extends State<ProductExperience>
           }
           return PushIdentity(
             id,
-            () async => (await account.freshAccessToken()).token,
+            () async => (await account.freshIdentityToken()).token,
           );
         },
         device: FirebaseTradePushDevice(),

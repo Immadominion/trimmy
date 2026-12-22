@@ -14,7 +14,7 @@ const _previewPath = '/v1/account/paper/orders/preview';
 const _commitPath = '/v1/account/paper/orders/commit';
 const _maxResponseBytes = 65536;
 
-typedef PaperAccessTokenProvider = Future<PracticeAccessToken> Function();
+typedef PaperIdentityTokenProvider = Future<PracticeIdentityToken> Function();
 typedef PaperAuthorizationProvider = Future<PaperAuthorization> Function();
 typedef PaperRequestIdFactory = String Function();
 
@@ -26,14 +26,14 @@ final class HttpPaperOrderRepository implements PaperOrderRepository {
   factory HttpPaperOrderRepository({
     required http.Client client,
     required Uri baseUri,
-    PaperAccessTokenProvider? accessToken,
+    PaperIdentityTokenProvider? identityToken,
     PaperAuthorizationProvider? authorization,
     PaperRequestIdFactory? requestId,
     void Function(GuestSessionFailure)? onGuestSessionFailure,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
   }) {
-    if ((accessToken == null) == (authorization == null) ||
+    if ((identityToken == null) == (authorization == null) ||
         !_validOrigin(baseUri, allowLoopbackForTests) ||
         timeout <= Duration.zero ||
         timeout > const Duration(seconds: 30)) {
@@ -41,7 +41,7 @@ final class HttpPaperOrderRepository implements PaperOrderRepository {
     }
     final authorizationProvider =
         authorization ??
-        () async => PrivyPaperAuthorization((await accessToken!()).token);
+        () async => PrivyPaperAuthorization((await identityToken!()).token);
     return HttpPaperOrderRepository._(
       client,
       baseUri.replace(path: ''),

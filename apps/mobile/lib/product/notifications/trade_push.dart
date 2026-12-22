@@ -37,9 +37,9 @@ class TradePushFailure implements Exception {
 }
 
 class PushIdentity {
-  const PushIdentity(this.id, this.accessToken);
+  const PushIdentity(this.id, this.identityToken);
   final String id;
-  final Future<String> Function() accessToken;
+  final Future<String> Function() identityToken;
 }
 
 abstract interface class TradePushDevice {
@@ -259,7 +259,7 @@ class TradePushController extends ChangeNotifier {
     final generation = _generation;
     final installation = await _installation();
     if (!_current(owner, generation)) return;
-    final access = await identity()!.accessToken();
+    final access = await identity()!.identityToken();
     if (!_current(owner, generation)) return;
     final url = origin.resolve('/v1/notifications/devices/$installation');
     final headers = {

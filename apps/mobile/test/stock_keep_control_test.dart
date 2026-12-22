@@ -140,8 +140,8 @@ void main() {
         }),
         baseUri: Uri.parse('https://api.example'),
         accountId: _account,
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
       ),
     );
     addTearDown(following.dispose);
@@ -197,8 +197,8 @@ void main() {
         }),
         baseUri: Uri.parse('https://api.example'),
         accountId: _account,
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
       ),
     );
     addTearDown(following.dispose);

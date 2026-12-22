@@ -22,16 +22,43 @@ abstract interface class AccountPortfolioReader {
   void close();
 }
 
+/// The wallets this device itself holds for the signed-in user.
+typedef DeviceWalletReader = Future<List<String>> Function({bool refresh});
+
 final class HttpAccountPortfolioReader implements AccountPortfolioReader {
-  const HttpAccountPortfolioReader(this._client);
+  const HttpAccountPortfolioReader(this._client, {this._deviceWallets});
 
   final HttpAccountDataClient _client;
+  final DeviceWalletReader? _deviceWallets;
 
   @override
   String get accountId => _client.accountId;
 
+  /// The API's word alone is not enough for the wallet's address: money sent to
+  /// a wrong one cannot come back. It is used only when this device's own wallet
+  /// is the same one, and otherwise the wallet reads as unconfirmed everywhere.
   @override
-  Future<AccountContextSnapshot> readContext() => _client.readContext();
+  Future<AccountContextSnapshot> readContext() async {
+    final context = await _client.readContext();
+    final wallet = context.embeddedSolanaWallet, read = _deviceWallets;
+    if (!wallet.isCandidate || read == null) return context;
+    Future<bool> confirmed({required bool refresh}) async {
+      final own = await read(
+        refresh: refresh,
+      ).timeout(const Duration(seconds: 15));
+      return own.length == 1 && own.single == wallet.address;
+    }
+
+    try {
+      // Ask the provider again before refusing: the wallet may have been created
+      // on another device since this one last looked.
+      return await confirmed(refresh: false) || await confirmed(refresh: true)
+          ? context
+          : context.withUnconfirmedWallet();
+    } catch (_) {
+      throw const AccountDataException(AccountDataFailure.unavailable);
+    }
+  }
 
   @override
   Future<AccountHoldingsSnapshot> readHoldings({int? minimumObservedSlot}) =>
@@ -216,12 +243,13 @@ final class AccountPortfolioRepository extends ChangeNotifier {
 
   factory AccountPortfolioRepository.fromHttp({
     required HttpAccountDataClient client,
+    DeviceWalletReader? deviceWallets,
     Duration maximumObservationAge = const Duration(seconds: 45),
     Duration maximumFutureSkew = const Duration(seconds: 5),
     AccountPortfolioClock? clock,
     AccountPortfolioTimerFactory? timerFactory,
   }) => AccountPortfolioRepository(
-    reader: HttpAccountPortfolioReader(client),
+    reader: HttpAccountPortfolioReader(client, deviceWallets: deviceWallets),
     maximumObservationAge: maximumObservationAge,
     maximumFutureSkew: maximumFutureSkew,
     clock: clock,

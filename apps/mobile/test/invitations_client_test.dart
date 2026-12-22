@@ -94,9 +94,9 @@ HttpInvitationsClient _client(
   client: transport,
   baseUri: _base,
   accountId: _account,
-  accessToken: () async {
+  identityToken: () async {
     if (tokenError != null) throw tokenError;
-    return PracticeAccessToken(accountId: tokenAccount, token: token);
+    return PracticeIdentityToken(accountId: tokenAccount, token: token);
   },
 );
 
@@ -442,8 +442,8 @@ void main() {
         client: _stub(),
         baseUri: Uri.parse('http://api.example'),
         accountId: _account,
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
       ),
       throwsA(isA<InvitationException>()),
     );

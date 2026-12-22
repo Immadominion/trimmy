@@ -143,7 +143,7 @@ class LiveOrderClient {
     Map<String, dynamic>? body,
   ]) async {
     if (!current) throw const LiveOrderFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current || token.accountId != _identity) {
       throw const LiveOrderFailure('ACCOUNT_REQUIRED');
     }

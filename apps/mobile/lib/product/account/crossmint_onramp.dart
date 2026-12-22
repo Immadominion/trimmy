@@ -108,7 +108,7 @@ class CrossmintOnrampClient {
     Map<String, dynamic>? body,
   ]) async {
     if (!current) throw const OnrampFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current) throw const OnrampFailure('ACCOUNT_REQUIRED');
     final request =
         http.Request(

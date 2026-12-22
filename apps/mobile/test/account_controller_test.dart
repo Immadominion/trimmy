@@ -99,7 +99,7 @@ class _Auth implements PracticeAuth {
   @override
   Future<void> signOut() async => emit(const PracticeAuthState.signedOut());
   @override
-  Future<String?> accessToken({required String expectedSubject}) async {
+  Future<String?> identityToken({required String expectedSubject}) async {
     tokenSubjects.add(expectedSubject);
     if (tokenOverride != null) return tokenOverride!(expectedSubject);
     return state.subject == expectedSubject ? 'token-$expectedSubject' : null;

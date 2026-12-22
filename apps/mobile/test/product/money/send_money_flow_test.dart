@@ -95,8 +95,8 @@ class _Account extends ChangeNotifier implements AccountController {
   @override
   AccountPortfolioState get portfolioState => portfolio.state;
   @override
-  Future<PracticeAccessToken> freshAccessToken() async =>
-      PracticeAccessToken(accountId: accountId!, token: 'test-token');
+  Future<PracticeIdentityToken> freshIdentityToken() async =>
+      PracticeIdentityToken(accountId: accountId!, token: 'test-token');
   @override
   Future<void> refreshPortfolio() async {
     refreshes++;

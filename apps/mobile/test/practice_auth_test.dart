@@ -16,8 +16,13 @@ String token({String subject = subjectA, Map<String, Object?>? overrides}) {
   String encode(Object value) =>
       base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
   return '${encode({'alg': 'ES256', 'typ': 'JWT'})}.'
-      '${encode({'sub': subject, 'aud': appId, 'iss': 'privy.io', 'iat': now.millisecondsSinceEpoch ~/ 1000 - 5, 'exp': now.millisecondsSinceEpoch ~/ 1000 + 300, 'sid': 'testSession', ...?overrides})}.c3ludGhldGlj';
+      '${encode({'sub': subject, 'aud': appId, 'iss': 'privy.io', 'iat': now.millisecondsSinceEpoch ~/ 1000 - 5, 'exp': now.millisecondsSinceEpoch ~/ 1000 + 300, 'linked_accounts': '[]', ...?overrides})}.c3ludGhldGlj';
 }
+
+/// What Privy's access token looks like: a session id and no linked accounts.
+final accessTokenOnly = token(
+  overrides: {'linked_accounts': null, 'sid': 'testSession'},
+);
 
 class FakeSdk implements PrivySdkFacade {
   final events = StreamController<PrivySdkState>.broadcast(sync: true);
@@ -73,7 +78,7 @@ class FakeSdk implements PrivySdkFacade {
   }
 
   @override
-  Future<String?> accessToken(String expectedSubject) async {
+  Future<String?> identityToken(String expectedSubject) async {
     tokens++;
     return tokenRead == null ? token() : tokenRead!();
   }
@@ -172,8 +177,8 @@ void main() {
       await Future.wait([auth.initialize(), auth.initialize()]);
       expect(auth.state, const PracticeAuthState.signedIn(subjectA));
       expect(states, [const PracticeAuthState.signedIn(subjectA)]);
-      expect(await auth.accessToken(expectedSubject: subjectA), token());
-      expect(await auth.accessToken(expectedSubject: subjectB), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), token());
+      expect(await auth.identityToken(expectedSubject: subjectB), isNull);
       expect(sdk.tokens, 1);
     },
   );
@@ -187,7 +192,7 @@ void main() {
         final auth = PrivyPracticeAuth(appId: appId, sdk: sdk, now: () => now);
         await auth.initialize();
         expect(auth.state.subject, isNull);
-        expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+        expect(await auth.identityToken(expectedSubject: subjectA), isNull);
         await auth.close();
       }
       final sdk = FakeSdk()
@@ -229,7 +234,7 @@ void main() {
       sdk.events.add(sdk.current);
       await settle();
       expect(auth.state.status, PracticeAuthStatus.signedOut);
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
     },
   );
 
@@ -278,7 +283,7 @@ void main() {
         sdk.tokenRead = () => read.future;
         final auth = PrivyPracticeAuth(appId: appId, sdk: sdk, now: () => now);
         await auth.initialize();
-        final pending = auth.accessToken(expectedSubject: subjectA);
+        final pending = auth.identityToken(expectedSubject: subjectA);
         await settle();
         switch (action) {
           case 'logout':
@@ -311,7 +316,10 @@ void main() {
         token(subject: subjectB),
         token(overrides: {'aud': 'otherApp'}),
         token(overrides: {'iss': 'otherIssuer'}),
-        token(overrides: {'sid': null}),
+        // An access token can sign from the user's wallet: it names a session
+        // and no linked accounts, and it must never be handed out.
+        token(overrides: {'linked_accounts': null, 'sid': 'testSession'}),
+        token(overrides: {'linked_accounts': <Object?>[]}),
         token(
           overrides: {
             'iat': now.millisecondsSinceEpoch ~/ 1000 - 1000,
@@ -328,7 +336,7 @@ void main() {
         token(overrides: {'iat': null}),
       ]) {
         sdk.tokenRead = () async => value;
-        expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+        expect(await auth.identityToken(expectedSubject: subjectA), isNull);
       }
     },
   );
@@ -351,7 +359,7 @@ void main() {
         token(overrides: {'iat': second - 1000, 'exp': second - 299}),
       ]) {
         sdk.tokenRead = () async => value;
-        expect(await auth.accessToken(expectedSubject: subjectA), value);
+        expect(await auth.identityToken(expectedSubject: subjectA), value);
       }
       expect(PrivyPracticeAuth.clockSkewTolerance, const Duration(minutes: 5));
     },
@@ -378,11 +386,11 @@ void main() {
         },
       );
       sdk.tokenRead = () async => future;
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
       sdk.tokenRead = () async => null;
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
       sdk.tokenRead = () async => throw StateError('native detail');
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
       expect(events, contains('state signedIn subject=true'));
       expect(events, contains('token rejected locally: issued in the future'));
       expect(events, contains('token unavailable from sdk'));
@@ -408,7 +416,7 @@ void main() {
     addTearDown(auth.close);
     await auth.initialize();
     expect(auth.state.status, PracticeAuthStatus.signedIn);
-    expect(await auth.accessToken(expectedSubject: subjectA), token());
+    expect(await auth.identityToken(expectedSubject: subjectA), token());
   });
 
   test(
@@ -432,7 +440,7 @@ void main() {
           ),
         ),
       );
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
     },
   );
 
@@ -471,6 +479,12 @@ void main() {
       final calls = <MethodCall>[];
       String? subject;
       String? failure;
+      String? held = token(), fresh;
+      Map<String, Object?> user() => {
+        'id': subject,
+        'linkedAccounts': [],
+        'identityToken': held,
+      };
       messenger.setMockMethodCallHandler(events, (_) async => null);
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
@@ -478,10 +492,7 @@ void main() {
           case 'getAuthState':
             return subject == null
                 ? {'type': 'Unauthenticated'}
-                : {
-                    'type': 'Authenticated',
-                    'user': {'id': subject, 'linkedAccounts': []},
-                  };
+                : {'type': 'Authenticated', 'user': user()};
           case 'oauthLogin':
             if (failure != null) {
               throw PlatformException(
@@ -503,7 +514,10 @@ void main() {
             subject = subjectA;
             return {'id': subject, 'linkedAccounts': []};
           case 'getAccessToken':
-            return token();
+            return accessTokenOnly;
+          case 'refreshUser':
+            held = fresh;
+            return user();
           case 'logout':
             subject = null;
             return null;
@@ -525,14 +539,24 @@ void main() {
           apiUrl: 'https://api.example.test',
           nativeSupported: true,
         ),
+        now: () => now,
       );
       expect((await facade.readState()).subject, isNull);
       expect(
         (await facade.loginWithOAuth(PracticeOAuthProvider.x)).subject,
         subjectA,
       );
-      expect(await facade.accessToken(subjectA), token());
-      expect(await facade.accessToken(subjectB), isNull);
+      expect(await facade.identityToken(subjectA), token());
+      expect(await facade.identityToken(subjectB), isNull);
+      expect(calls.where((call) => call.method == 'refreshUser'), isEmpty);
+      // No identity token held: Privy is asked for one, and the access token is
+      // never what comes back, not even when Privy has nothing else.
+      held = null;
+      expect(await facade.identityToken(subjectA), isNull);
+      expect(calls.where((call) => call.method == 'refreshUser'), hasLength(1));
+      fresh = token();
+      expect(await facade.identityToken(subjectA), token());
+      expect(calls.where((call) => call.method == 'refreshUser'), hasLength(2));
       await facade.logout();
       expect(
         (await facade.loginWithOAuth(PracticeOAuthProvider.apple)).subject,
@@ -660,7 +684,7 @@ void main() {
         await auth.sendEmailCode('person@example.test'),
         PracticeEmailCodeResult.unavailable,
       );
-      expect(await auth.accessToken(expectedSubject: subjectA), token());
+      expect(await auth.identityToken(expectedSubject: subjectA), token());
     },
   );
 
@@ -692,7 +716,7 @@ void main() {
         ),
         PracticeSignInResult.failed,
       );
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
     },
   );
 
@@ -714,7 +738,7 @@ void main() {
       login.complete(const PrivySdkLogin.signedIn(subjectA));
       expect(await result, PracticeSignInResult.sessionChanged);
       expect(auth.state.status, PracticeAuthStatus.signedOut);
-      expect(await auth.accessToken(expectedSubject: subjectA), isNull);
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
     },
   );
 

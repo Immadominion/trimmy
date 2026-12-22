@@ -167,7 +167,8 @@ final class _Auth implements PracticeAuth {
   Future<void> initialize() async {}
 
   @override
-  Future<String?> accessToken({required String expectedSubject}) async => null;
+  Future<String?> identityToken({required String expectedSubject}) async =>
+      null;
 
   @override
   Future<PracticeSignInResult> signInWithOAuth(

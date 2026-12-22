@@ -587,8 +587,8 @@ void main() {
           client: MockClient((_) async => response),
           origin: Uri.parse('https://trimmy.test'),
           accountId: 'a',
-          accessToken: () async =>
-              const PracticeAccessToken(accountId: 'a', token: 'test-token'),
+          identityToken: () async =>
+              const PracticeIdentityToken(accountId: 'a', token: 'test-token'),
           isCurrent: () => true,
         );
         addTearDown(c.close);
@@ -601,7 +601,7 @@ void main() {
   }
   test('account change during bearer fetch cannot send request', () async {
     var current = true, calls = 0;
-    final token = Completer<PracticeAccessToken>();
+    final token = Completer<PracticeIdentityToken>();
     final c = HttpIncomingFundingClient(
       client: MockClient((_) async {
         calls++;
@@ -609,13 +609,13 @@ void main() {
       }),
       origin: Uri.parse('https://trimmy.test'),
       accountId: 'a',
-      accessToken: () => token.future,
+      identityToken: () => token.future,
       isCurrent: () => current,
     );
     final work = c.preview(review().from, 'SOL', '1');
     current = false;
     token.complete(
-      const PracticeAccessToken(accountId: 'a', token: 'test-token'),
+      const PracticeIdentityToken(accountId: 'a', token: 'test-token'),
     );
     await expectLater(work, throwsA(isA<FundingFailure>()));
     expect(calls, 0);

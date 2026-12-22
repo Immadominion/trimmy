@@ -290,7 +290,7 @@ class WalletTransferClient {
     Map<String, String>? query,
   }) async {
     if (!current) throw const SendFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current || token.accountId != _identity) {
       throw const SendFailure('ACCOUNT_REQUIRED');
     }

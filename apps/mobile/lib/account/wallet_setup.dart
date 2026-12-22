@@ -4,6 +4,15 @@ abstract interface class WalletSetup {
   Future<String> ensureSolanaWallet({required String expectedSubject});
 }
 
+/// The embedded Solana wallets the provider's SDK holds on this device for this
+/// user. [refresh] asks the provider first, for one created on another device.
+abstract interface class DeviceWallets {
+  Future<List<String>> solanaWallets({
+    required String expectedSubject,
+    bool refresh = false,
+  });
+}
+
 enum WalletSetupFailure {
   unavailable,
   busy,

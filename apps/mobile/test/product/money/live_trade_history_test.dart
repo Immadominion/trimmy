@@ -68,11 +68,11 @@ class _Account extends ChangeNotifier implements AccountController {
   int navigationEpoch = 0;
   @override
   AccountPhase phase = AccountPhase.active;
-  Completer<PracticeAccessToken>? tokenCompleter;
+  Completer<PracticeIdentityToken>? tokenCompleter;
   @override
-  Future<PracticeAccessToken> freshAccessToken() async =>
+  Future<PracticeIdentityToken> freshIdentityToken() async =>
       tokenCompleter?.future ??
-      PracticeAccessToken(accountId: accountId!, token: 'test-token');
+      PracticeIdentityToken(accountId: accountId!, token: 'test-token');
   void changeAccount() {
     accountId = 'another-account';
     navigationEpoch++;
@@ -241,7 +241,7 @@ void main() {
     'account switch during token acquisition prevents authenticated dispatch',
     () async {
       final account = _Account()
-        ..tokenCompleter = Completer<PracticeAccessToken>();
+        ..tokenCompleter = Completer<PracticeIdentityToken>();
       var dispatched = 0;
       final client = LiveTradeHistoryClient(
         account: account,
@@ -264,7 +264,7 @@ void main() {
       );
       account.changeAccount();
       account.tokenCompleter!.complete(
-        PracticeAccessToken(accountId: fixtures.account, token: 'old-token'),
+        PracticeIdentityToken(accountId: fixtures.account, token: 'old-token'),
       );
       await failure;
       expect(dispatched, 0);

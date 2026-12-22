@@ -246,7 +246,7 @@ class AccountController extends ChangeNotifier {
   /// Product API clients use this boundary instead of retaining credentials.
   /// The account identity is checked before and after the asynchronous provider
   /// read so a sign-out or account switch cannot dispatch a late request.
-  Future<PracticeAccessToken> freshAccessToken() async {
+  Future<PracticeIdentityToken> freshIdentityToken() async {
     final subject = _subject;
     final account = _accountId;
     final generation = _generation;
@@ -259,7 +259,7 @@ class AccountController extends ChangeNotifier {
     if (!_portfolioIdentityCurrent(subject, account, generation)) {
       throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
     }
-    return PracticeAccessToken(accountId: account, token: token);
+    return PracticeIdentityToken(accountId: account, token: token);
   }
 
   Future<bool> externalFundingAvailable() async {
@@ -312,9 +312,9 @@ class AccountController extends ChangeNotifier {
         _portfolioIdentityCurrent(subject, account, generation) &&
         portfolioState?.context?.embeddedSolanaWallet.isCandidate == true &&
         portfolioState?.context?.embeddedSolanaWallet.address == recipient;
-    Future<PracticeAccessToken> token() async {
+    Future<PracticeIdentityToken> token() async {
       if (!current()) throw const FundingFailure('ACCOUNT_CHANGED');
-      final access = await freshAccessToken();
+      final access = await freshIdentityToken();
       if (!current() || access.accountId != account) {
         throw const FundingFailure('ACCOUNT_CHANGED');
       }
@@ -327,7 +327,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         origin: _baseUri,
         accountId: account,
-        accessToken: token,
+        identityToken: token,
         isCurrent: current,
         allowLoopbackForTests: _allowLoopback,
       ),
@@ -368,7 +368,7 @@ class AccountController extends ChangeNotifier {
     }
     final plan = ReviewedTransaction.parse(transaction, wallet);
     await check(transaction);
-    await freshAccessToken();
+    await freshIdentityToken();
     if (!_portfolioIdentityCurrent(subject, account, generation)) {
       throw const WalletTradeException('ACCOUNT_CHANGED');
     }
@@ -400,7 +400,7 @@ class AccountController extends ChangeNotifier {
             challenge.wallet) {
       throw const WalletTradeException('ACCOUNT_CHANGED');
     }
-    await freshAccessToken();
+    await freshIdentityToken();
     if (!_portfolioIdentityCurrent(subject, account, generation)) {
       throw const WalletTradeException('ACCOUNT_CHANGED');
     }
@@ -421,7 +421,7 @@ class AccountController extends ChangeNotifier {
       if (!_serverVerified || _accountId == null) {
         throw const GuestSessionException(GuestSessionFailure.unavailable);
       }
-      return PrivyPaperAuthorization((await freshAccessToken()).token);
+      return PrivyPaperAuthorization((await freshIdentityToken()).token);
     }
     if (_phase == AccountPhase.initializing ||
         _phase == AccountPhase.connecting) {
@@ -628,7 +628,7 @@ class AccountController extends ChangeNotifier {
   void _mountFollowedStocks(String subject, String account, int generation) {
     _clearFollowedStocks();
     if (!_portfolioIdentityCurrent(subject, account, generation)) return;
-    Future<PracticeAccessToken> token() async {
+    Future<PracticeIdentityToken> token() async {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
@@ -636,7 +636,7 @@ class AccountController extends ChangeNotifier {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
-      return PracticeAccessToken(accountId: account, token: value);
+      return PracticeIdentityToken(accountId: account, token: value);
     }
 
     final controller = FollowedStocksController(
@@ -644,7 +644,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: token,
+        identityToken: token,
         allowLoopbackForTests: _allowLoopback,
       ),
     );
@@ -689,7 +689,7 @@ class AccountController extends ChangeNotifier {
   void _mountInvitations(String subject, String account, int generation) {
     _clearInvitations();
     if (!_portfolioIdentityCurrent(subject, account, generation)) return;
-    Future<PracticeAccessToken> token() async {
+    Future<PracticeIdentityToken> token() async {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
@@ -697,7 +697,7 @@ class AccountController extends ChangeNotifier {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
-      return PracticeAccessToken(accountId: account, token: value);
+      return PracticeIdentityToken(accountId: account, token: value);
     }
 
     final controller = InvitationsController(
@@ -705,7 +705,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: token,
+        identityToken: token,
         allowLoopbackForTests: _allowLoopback,
       ),
       createMutationStore: _invitationCreateMutationStore,
@@ -735,7 +735,7 @@ class AccountController extends ChangeNotifier {
   void _mountRelationships(String subject, String account, int generation) {
     _clearRelationships();
     if (!_portfolioIdentityCurrent(subject, account, generation)) return;
-    Future<PracticeAccessToken> token() async {
+    Future<PracticeIdentityToken> token() async {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
@@ -743,7 +743,7 @@ class AccountController extends ChangeNotifier {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
-      return PracticeAccessToken(accountId: account, token: value);
+      return PracticeIdentityToken(accountId: account, token: value);
     }
 
     final controller = RelationshipsController(
@@ -751,7 +751,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: token,
+        identityToken: token,
         allowLoopbackForTests: _allowLoopback,
       ),
       mutationStore: _relationshipMutationStore,
@@ -802,7 +802,7 @@ class AccountController extends ChangeNotifier {
         !_portfolioIdentityCurrent(subject, account, generation)) {
       return;
     }
-    Future<PracticeAccessToken> accessToken() async {
+    Future<PracticeIdentityToken> identityToken() async {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
@@ -810,14 +810,14 @@ class AccountController extends ChangeNotifier {
       if (!_portfolioIdentityCurrent(subject, account, generation)) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
       }
-      return PracticeAccessToken(accountId: account, token: token);
+      return PracticeIdentityToken(accountId: account, token: token);
     }
 
     final contextClient = HttpAccountDataClient(
       client: _httpClient,
       baseUri: _baseUri,
       accountId: account,
-      accessToken: accessToken,
+      identityToken: identityToken,
       allowLoopbackForTests: _allowLoopback,
     );
     final controller = WalletPossessionController(
@@ -825,7 +825,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: accessToken,
+        identityToken: identityToken,
         allowLoopbackForTests: _allowLoopback,
       ),
       signer: signer,
@@ -861,7 +861,7 @@ class AccountController extends ChangeNotifier {
       client: _httpClient,
       baseUri: _baseUri,
       accountId: account,
-      accessToken: () async {
+      identityToken: () async {
         if (!_portfolioIdentityCurrent(subject, account, generation)) {
           throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
         }
@@ -869,11 +869,20 @@ class AccountController extends ChangeNotifier {
         if (!_portfolioIdentityCurrent(subject, account, generation)) {
           throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
         }
-        return PracticeAccessToken(accountId: account, token: token);
+        return PracticeIdentityToken(accountId: account, token: token);
       },
       allowLoopbackForTests: _allowLoopback,
     );
-    final repository = AccountPortfolioRepository.fromHttp(client: client);
+    final auth = _auth;
+    final repository = AccountPortfolioRepository.fromHttp(
+      client: client,
+      deviceWallets: auth is DeviceWallets
+          ? ({bool refresh = false}) => (auth as DeviceWallets).solanaWallets(
+              expectedSubject: subject,
+              refresh: refresh,
+            )
+          : null,
+    );
     if (!_portfolioIdentityCurrent(subject, account, generation)) {
       repository.dispose();
       return;
@@ -970,7 +979,7 @@ class AccountController extends ChangeNotifier {
     if (!_current(generation) || _auth.state.subject != subject) {
       throw const PracticeSyncException('PRACTICE_TOKEN_UNAVAILABLE');
     }
-    final token = await _auth.accessToken(expectedSubject: subject);
+    final token = await _auth.identityToken(expectedSubject: subject);
     if (!_current(generation) ||
         _auth.state.status != PracticeAuthStatus.signedIn ||
         _auth.state.subject != subject ||
@@ -1064,7 +1073,7 @@ class AccountController extends ChangeNotifier {
     final account = await HttpPracticeSessionClient(
       client: _httpClient,
       baseUri: _baseUri,
-      accessToken: () => _token(subject, generation),
+      identityToken: () => _token(subject, generation),
       allowLoopbackForTests: _allowLoopback,
     ).openSession();
     if (!_bindingCurrent(subject, generation)) {
@@ -1112,7 +1121,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: () async {
+        identityToken: () async {
           if (!_serverVerified) {
             throw const PracticeSyncException('PRACTICE_BINDING_UNVERIFIED');
           }
@@ -1120,7 +1129,7 @@ class AccountController extends ChangeNotifier {
           if (!_serverVerified) {
             throw const PracticeSyncException('PRACTICE_BINDING_UNVERIFIED');
           }
-          return PracticeAccessToken(accountId: account, token: token);
+          return PracticeIdentityToken(accountId: account, token: token);
         },
         allowLoopbackForTests: _allowLoopback,
       );
@@ -1321,7 +1330,7 @@ class AccountController extends ChangeNotifier {
       client: _httpClient,
       baseUri: _baseUri,
       accountId: account,
-      accessToken: () async {
+      identityToken: () async {
         if (!_current(generation)) {
           throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
         }
@@ -1329,7 +1338,7 @@ class AccountController extends ChangeNotifier {
         if (!_current(generation)) {
           throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
         }
-        return PracticeAccessToken(accountId: account, token: token);
+        return PracticeIdentityToken(accountId: account, token: token);
       },
       allowLoopbackForTests: _allowLoopback,
     );
@@ -1628,7 +1637,7 @@ class AccountController extends ChangeNotifier {
         client: _httpClient,
         baseUri: _baseUri,
         accountId: account,
-        accessToken: () async {
+        identityToken: () async {
           if (!current()) {
             throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
           }
@@ -1636,7 +1645,7 @@ class AccountController extends ChangeNotifier {
           if (!current()) {
             throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
           }
-          return PracticeAccessToken(accountId: account, token: token);
+          return PracticeIdentityToken(accountId: account, token: token);
         },
         allowLoopbackForTests: _allowLoopback,
       );

@@ -68,7 +68,7 @@ PracticeMutation _mutation({int baseRevision = 0}) => PracticeMutation(
 
 HttpPracticeTransport _transport(
   _Client client, {
-  Future<PracticeAccessToken> Function()? token,
+  Future<PracticeIdentityToken> Function()? token,
   Duration timeout = const Duration(seconds: 1),
   Uri? origin,
   bool allowLoopback = false,
@@ -76,9 +76,10 @@ HttpPracticeTransport _transport(
   client: client,
   baseUri: origin ?? _origin,
   accountId: _account,
-  accessToken:
+  identityToken:
       token ??
-      () async => const PracticeAccessToken(accountId: _account, token: _token),
+      () async =>
+          const PracticeIdentityToken(accountId: _account, token: _token),
   timeout: timeout,
   allowLoopbackForTests: allowLoopback,
 );
@@ -129,7 +130,7 @@ void main() {
         client,
         token: () async {
           tokenCalls++;
-          return PracticeAccessToken(
+          return PracticeIdentityToken(
             accountId: _account.toUpperCase(),
             token: 'fresh-$tokenCalls',
           );
@@ -159,7 +160,7 @@ void main() {
       final session = HttpPracticeSessionClient(
         client: client,
         baseUri: _origin,
-        accessToken: () async => 'session-${++calls}',
+        identityToken: () async => 'session-${++calls}',
       );
       expect(await session.openSession(), _account);
       expect(await session.openSession(), _account);
@@ -242,7 +243,7 @@ void main() {
         final transport = _transport(
           client,
           token: () async =>
-              PracticeAccessToken(accountId: account, token: _token),
+              PracticeIdentityToken(accountId: account, token: _token),
         );
         await expectLater(
           transport.getProgress(),
@@ -255,7 +256,7 @@ void main() {
       }
       expect(client.requests, isEmpty);
       expect(
-        const PracticeAccessToken(
+        const PracticeIdentityToken(
           accountId: _account,
           token: _token,
         ).toString(),
@@ -283,7 +284,7 @@ void main() {
           _transport(
             client,
             token: () async =>
-                PracticeAccessToken(accountId: _account, token: token),
+                PracticeIdentityToken(accountId: _account, token: token),
           ).getProgress(),
           _fails('PRACTICE_INVALID_TOKEN'),
         );
@@ -302,7 +303,7 @@ void main() {
   test(
     'a late token cannot dispatch a request after the operation times out',
     () async {
-      final token = Completer<PracticeAccessToken>();
+      final token = Completer<PracticeIdentityToken>();
       final client = _Client((_) async => _reply(_snapshot()));
       final transport = _transport(
         client,
@@ -314,7 +315,7 @@ void main() {
         _fails('PRACTICE_TIMEOUT'),
       );
       token.complete(
-        const PracticeAccessToken(accountId: _account, token: _token),
+        const PracticeIdentityToken(accountId: _account, token: _token),
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(client.requests, isEmpty);
@@ -626,7 +627,7 @@ void main() {
         final session = HttpPracticeSessionClient(
           client: _Client((_) async => _reply(body)),
           baseUri: _origin,
-          accessToken: () async => _token,
+          identityToken: () async => _token,
         );
         await expectLater(
           session.openSession(),
@@ -639,7 +640,7 @@ void main() {
               _reply(_error('PRACTICE_ACCOUNT_UNAVAILABLE'), status: 403),
         ),
         baseUri: _origin,
-        accessToken: () async => _token,
+        identityToken: () async => _token,
       );
       await expectLater(
         closed.openSession(),
@@ -648,7 +649,7 @@ void main() {
       final redirect = HttpPracticeSessionClient(
         client: _Client((_) async => _reply(null, status: 307)),
         baseUri: _origin,
-        accessToken: () async => _token,
+        identityToken: () async => _token,
       );
       await expectLater(
         redirect.openSession(),

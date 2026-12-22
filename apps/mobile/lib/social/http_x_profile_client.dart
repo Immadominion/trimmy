@@ -17,7 +17,7 @@ class HttpXProfileClient {
     required this._client,
     required Uri baseUri,
     required String accountId,
-    required this._accessToken,
+    required this._identityToken,
     Duration timeout = const Duration(seconds: 8),
     bool allowLoopbackForTests = false,
   }) : accountId = _account(accountId),
@@ -52,7 +52,7 @@ class HttpXProfileClient {
   final http.Client _client;
   final Uri _baseUri;
   final Duration _timeout;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   _Operation? _active;
   bool _closed = false;
 
@@ -94,9 +94,9 @@ class HttpXProfileClient {
   }
 
   Future<XPublicProfile> _perform(_Operation operation, String username) async {
-    PracticeAccessToken access;
+    PracticeIdentityToken access;
     try {
-      access = await _accessToken();
+      access = await _identityToken();
     } catch (error) {
       operation.check();
       if (error is PracticeSyncException &&
