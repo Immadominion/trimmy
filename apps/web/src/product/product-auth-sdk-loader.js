@@ -1,9 +1,13 @@
 // Keep the real SDK behind the same JS interop boundary as account/privy-sdk-loader.
 // Privy 3.42.0 has broken transitive declaration references. No token or provider
-// profile is copied to application storage by this adapter.
+// profile is copied to application storage by this adapter. Only the identity token
+// is handed on: Privy's access token can sign from the user's wallet and stays here.
+import {IdentityTokenSource} from '../account/identity-token.js';
+
 export async function loadProductAuthSdk() {
   const sdk = await import('@privy-io/react-auth');
-  for (const key of ['PrivyProvider', 'usePrivy', 'useLoginWithEmail', 'useLoginWithOAuth']) {
+  for (const key of ['PrivyProvider', 'usePrivy', 'useLoginWithEmail', 'useLoginWithOAuth',
+    'useIdentityToken', 'getIdentityToken']) {
     if (typeof sdk[key] !== 'function') throw new Error('PRODUCT_AUTH_SDK_UNAVAILABLE');
   }
   function callbacks(value) {
@@ -30,19 +34,20 @@ export async function loadProductAuthSdk() {
     if (x) items.push({method: 'x', label: `@${x}`});
     return items;
   }
+  const identityTokens = new IdentityTokenSource(() => sdk.getIdentityToken());
   return {
     PrivyProvider: sdk.PrivyProvider,
     usePrivy() {
-      const value = sdk.usePrivy();
+      const value = sdk.usePrivy(), held = sdk.useIdentityToken()?.identityToken;
       if (!value || typeof value.ready !== 'boolean' || typeof value.authenticated !== 'boolean' ||
-          typeof value.getAccessToken !== 'function' || typeof value.logout !== 'function') {
+          typeof value.logout !== 'function') {
         throw new Error('PRODUCT_AUTH_SDK_UNAVAILABLE');
       }
       return {
         ready: value.ready, authenticated: value.authenticated,
         user: value.user && typeof value.user.id === 'string' ? {id: value.user.id, logins: logins(value.user)} : null,
         error: Boolean(value.error),
-        async getAccessToken() {const token = await value.getAccessToken(); return typeof token === 'string' ? token : null;},
+        async getIdentityToken() {return typeof value.user?.id === 'string' ? identityTokens.read(value.user.id, held) : null;},
         async logout() {await value.logout();},
       };
     },

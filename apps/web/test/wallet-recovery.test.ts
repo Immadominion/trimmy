@@ -39,7 +39,7 @@ test('SDK boundary restricts signup, exports only an explicit address, and never
   const calls: unknown[] = [];
   const sdk = createRecoverySdk({PrivyProvider() {}, usePrivy() {return {
     ready: true, authenticated: true, user: {id: subject, linkedAccounts: [wallet(first)]},
-    get getAccessToken() {throw new Error('must not access tokens');},
+    get getIdentityToken() {throw new Error('must not access tokens');},
     login(options: unknown) {calls.push(options);}, async logout() {calls.push('logout');},
   };}}, {useExportWallet() {return {async exportWallet(options: unknown) {calls.push(options); return 'must not propagate a result';}};}});
   const session = sdk.useSession(); session.login(); await session.logout();

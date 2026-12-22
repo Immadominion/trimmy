@@ -58,7 +58,7 @@ HttpRelationshipsClient _client(
   client: MockClient(route),
   baseUri: _base,
   accountId: _account,
-  accessToken: () async => PracticeAccessToken(
+  identityToken: () async => PracticeIdentityToken(
     accountId: tokenAccount,
     token: 'header.payload.signature',
   ),

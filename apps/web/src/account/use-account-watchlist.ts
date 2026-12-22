@@ -68,7 +68,7 @@ export function useAccountWatchlist() {
         session = await WatchlistSession.open({
           subject,
           currentSubject: () => current() ? subject : null,
-          accessToken: expected => authRef.current.freshAccessToken(expected),
+          accessToken: expected => authRef.current.freshIdentityToken(expected),
           storage: window.localStorage,
           storageEvents: window,
           apiBaseUrl: apiOrigin,

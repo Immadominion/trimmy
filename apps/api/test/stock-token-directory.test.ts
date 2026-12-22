@@ -131,15 +131,42 @@ describe('token directory', () => {
   it('checks a token the moment an order names it, only if the curated source lists it for that company', async () => {
     const fresh = 'Dir3111111111111111111111111111111111111111';
     const unlisted = 'Dir4111111111111111111111111111111111111111';
+    const variant = 'Dir7111111111111111111111111111111111111111';
+    let sweeps = 0, clock = now;
+    // The source carries `variant` too, but only as a variant of an asset that is not a
+    // stock: the catalog of stocks, funds and commodities does not list it.
     const discovery = {search: async () => { throw new Error('unused'); },
-      variants: async ({assetId}: {assetId: string}) => ({variants: assetId === 'directory-three' ? [{mint: fresh}] : []}),
-      catalog: async () => page([])} as unknown as StockDiscovery;
-    const transport = rpc({[fresh]: mintAccount({symbol: 'DIRTx'}), [unlisted]: mintAccount({symbol: 'DIRFx'})});
-    const directory = new StockTokenDirectory({rpcUrl: 'https://rpc.example', discovery, fetch: transport.fetch, now: () => now});
+      variants: async ({assetId}: {assetId: string}) => ({variants: assetId === 'directory-seven' ? [{mint: variant}] : []}),
+      catalog: async () => { sweeps++; return page([{mint: fresh, assetId: 'directory-three'}]); }} as unknown as StockDiscovery;
+    const transport = rpc({[fresh]: mintAccount({symbol: 'DIRTx'}), [unlisted]: mintAccount({symbol: 'DIRFx'}),
+      [variant]: mintAccount({symbol: 'DIRVx'})});
+    const directory = new StockTokenDirectory({rpcUrl: 'https://rpc.example', discovery, fetch: transport.fetch, now: () => clock});
+    // Not swept yet: the order starts a sweep, and the listed stock token becomes tradeable.
     assert.equal((await directory.ensure('directory-three', fresh))?.symbol, 'DIRTx');
+    assert.equal(sweeps, 1);
     // A lookalike carrying copied keys but not listed by the source never trades.
     assert.equal(await directory.ensure('directory-four', unlisted), undefined);
     assert.equal(findStockTradingAssetByMint(unlisted), undefined);
+    // Nor does one the source lists only as a variant of some other kind of asset.
+    assert.equal(await directory.ensure('directory-seven', variant), undefined);
+    assert.equal(findStockTradingAssetByMint(variant), undefined);
+    // Nor the listed token under another company's name.
+    assert.equal(await directory.ensure('directory-four', fresh), undefined);
+    // Orders naming unknown tokens cannot make the server sweep again and again.
+    assert.equal(sweeps, 1);
+    clock += 61_000;
+    assert.equal(await directory.ensure('directory-seven', variant), undefined);
+    assert.equal(sweeps, 2);
+    // A source that keeps failing is asked once a minute too, not once an order.
+    let attempts = 0;
+    const failing = new StockTokenDirectory({rpcUrl: 'https://rpc.example', fetch: transport.fetch, now: () => clock,
+      discovery: {search: async () => { throw new Error('unused'); }, variants: async () => { throw new Error('unused'); },
+        catalog: async () => { attempts++; throw new Error('source down'); }} as unknown as StockDiscovery});
+    for (let order = 0; order < 5; order++) assert.equal(await failing.ensure('directory-seven', variant), undefined);
+    assert.equal(attempts, 1);
+    clock += 61_000;
+    assert.equal(await failing.ensure('directory-seven', variant), undefined);
+    assert.equal(attempts, 2);
     // History can still show a past order's token, never as tradeable.
     await directory.recall([unlisted]);
     assert.equal(findStockTradingAssetByMint(unlisted)?.status, 'suspended');

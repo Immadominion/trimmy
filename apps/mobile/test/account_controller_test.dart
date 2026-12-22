@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:solana/base58.dart';
 import 'package:trimmy/account/account_controller.dart';
 import 'package:trimmy/account/account_data.dart';
 import 'package:trimmy/account/auth.dart';
@@ -11,12 +13,14 @@ import 'package:trimmy/account/guest_session.dart';
 import 'package:trimmy/account/wallet_possession_controller.dart';
 import 'package:trimmy/account/wallet_possession_signer.dart';
 import 'package:trimmy/account/wallet_setup.dart';
+import 'package:trimmy/account/wallet_trade_signer.dart';
 import 'package:trimmy/design_study/progress.dart';
 import 'package:trimmy/practice_sync/coordinator.dart';
 import 'package:trimmy/practice_sync/durable_state.dart';
 import 'package:trimmy/practice_sync/protocol.dart';
 
 import 'support/account_data_fixtures.dart' as account_data;
+import 'support/trade_transaction.dart';
 import 'support/wallet_possession_fakes.dart' show ProofSigner;
 
 const _a = 'aa000000-0000-4000-8000-000000000001';
@@ -95,7 +99,7 @@ class _Auth implements PracticeAuth {
   @override
   Future<void> signOut() async => emit(const PracticeAuthState.signedOut());
   @override
-  Future<String?> accessToken({required String expectedSubject}) async {
+  Future<String?> identityToken({required String expectedSubject}) async {
     tokenSubjects.add(expectedSubject);
     if (tokenOverride != null) return tokenOverride!(expectedSubject);
     return state.subject == expectedSubject ? 'token-$expectedSubject' : null;
@@ -103,6 +107,24 @@ class _Auth implements PracticeAuth {
 
   @override
   Future<void> close() => events.close();
+}
+
+/// A signed-in user whose wallet really signs, counting how often it is asked.
+class _SigningAuth extends _Auth implements WalletTradeSigner {
+  _SigningAuth(this.key);
+  final SimpleKeyPair key;
+  int asked = 0;
+  @override
+  Future<String> signReviewedTransaction({
+    required String expectedSubject,
+    required String wallet,
+    required String transaction,
+  }) async {
+    asked++;
+    final bytes = base64Decode(transaction);
+    final signature = await Ed25519().sign(bytes.sublist(65), keyPair: key);
+    return base64Encode(bytes..setRange(1, 65, signature.bytes));
+  }
 }
 
 class _Store implements PracticeSyncStore {
@@ -305,8 +327,10 @@ class _Harness {
     WalletPossessionSigner? walletSigner,
     WalletSetup? walletSetup,
     GuestSessionPort? guestSessions,
+    _Auth? auth,
   }) {
-    auth = _Auth(authState ?? const PracticeAuthState.signedIn('A'));
+    this.auth =
+        auth ?? _Auth(authState ?? const PracticeAuthState.signedIn('A'));
     guest = OfficeProgressRepository(
       read: (key) => key == OfficeProgressRepository.saveKey
           ? jsonEncode((guestProgress ?? OfficeProgress.empty()).toJson())
@@ -317,7 +341,7 @@ class _Harness {
       },
     );
     controller = AccountController(
-      auth: auth,
+      auth: this.auth,
       guestRepository: guest,
       store: store,
       httpClient: server.client,
@@ -1588,6 +1612,45 @@ void main() {
       expect(h.controller.phase, AccountPhase.active);
       expect(h.controller.errorCode, isNull);
       await h.close();
+    },
+  );
+
+  test(
+    'the wallet is asked to sign only after the transaction was read here',
+    () async {
+      final key = await Ed25519().newKeyPairFromSeed(List.filled(32, 7));
+      final wallet = base58encode((await key.extractPublicKey()).bytes);
+      final auth = _SigningAuth(key), h = _Harness(auth: auth);
+      await h.controller.initialize();
+      await _settle();
+      final transaction = await tradeTransaction(
+        wallet: wallet,
+        mint: account_data.nvidiaMint,
+        outputRaw: '1240000',
+      );
+      final expiresAt = DateTime.now().toUtc().add(const Duration(minutes: 1));
+      await expectLater(
+        h.controller.signReviewedTransaction(
+          wallet: wallet,
+          transaction: transaction,
+          expiresAt: expiresAt,
+          check: (_) async =>
+              throw const WalletTradeException('INVALID_TRANSACTION'),
+        ),
+        throwsA(isA<WalletTradeException>()),
+      );
+      expect(auth.asked, 0);
+      final read = <String>[];
+      final signed = await h.controller.signReviewedTransaction(
+        wallet: wallet,
+        transaction: transaction,
+        expiresAt: expiresAt,
+        check: (value) async => read.add(value),
+      );
+      expect(read, [transaction]);
+      expect(auth.asked, 1);
+      expect(signed, isNot(transaction));
+      h.controller.dispose();
     },
   );
 }

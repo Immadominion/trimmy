@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {base64ToBytes, parseTransaction} from '../src/product/money/solana-wire.js';
+import {base64ToBytes, bytesToBase64, parseTransaction} from '../src/product/money/solana-wire.js';
 import {MemoryStorage, moneyHarness, until} from './support/money-harness.js';
-import {AAPLX} from './support/money-fixtures.js';
+import {AAPLX, message, tradeMessage, unsigned} from './support/money-fixtures.js';
 
 async function reviewed(h: Awaited<ReturnType<typeof moneyHarness>>, mint = AAPLX, side: 'buy' | 'sell' = 'buy', amountRaw = '5000000') {
   const session = h.session();
@@ -98,6 +98,39 @@ test('an order that never reached the API shows as checking until its quote expi
   await until(() => session.getState().phase === 'expired', 'expiry of the undelivered order', 3000);
   assert.equal(h.pending.read(), null);
   session.dispose();
+});
+
+test('an API that swaps the transaction gets no signature: only the trade that was typed is ever signed', async () => {
+  const h = await moneyHarness();
+  const typed = {wallet: h.user.address, amountRaw: '5000000'};
+  const swaps = {
+    'a larger amount': await tradeMessage({...typed, amountRaw: '25000000'}),
+    'another token': await tradeMessage({...typed, mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB'}),
+    'a sale instead of a buy': await tradeMessage({...typed, side: 'sell'}),
+    'a worse price than shown': await tradeMessage({...typed, outputRaw: '1000'}),
+    'no trade at all': message([h.user.address], {version: 0}),
+  };
+  for (const [name, bytes] of Object.entries(swaps)) {
+    h.server.reply = async call => {
+      if (call.path !== '/v1/trading/preview') return undefined;
+      h.server.reply = null;
+      const response = await h.fetch('/api/v1/trading/preview', {method: 'POST', body: JSON.stringify(call.body)});
+      const body = await response.json() as {order: Record<string, unknown>};
+      return Response.json({order: {...body.order, transaction: bytesToBase64(unsigned(bytes, 1))}});
+    };
+    const session = await reviewed(h);
+    assert.equal(session.getState().phase, 'reviewed', name);
+    await session.confirm();
+    assert.equal(h.privy.signs, 0, `${name} is never signed`);
+    assert.equal(session.getState().notice, 'Signing didn’t finish. No order was sent.', name);
+    assert.equal(h.calls.some(call => call.path === '/v1/trading/execute'), false, name);
+    session.dispose();
+  }
+  h.server.settle.push('confirmed');
+  const genuine = await reviewed(h);
+  await genuine.confirm();
+  assert.equal(h.privy.signs, 1); assert.equal(genuine.getState().phase, 'confirmed');
+  genuine.dispose();
 });
 
 test('nothing is sent when the order id cannot be kept, the wallet declines, or the API refuses before dispatch', async () => {

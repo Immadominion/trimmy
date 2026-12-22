@@ -47,7 +47,7 @@ function make(reply?: Reply, timeoutMs = 1000) {
   }});
   const options = {client, storage, crypto: webcrypto as unknown as PracticeCrypto, now: () => NOW};
   const controller = new AbortController(); let tokenCount = 0;
-  const proof: PracticeAccountProof = {subject: SUBJECT, signal: controller.signal, freshAccessToken: async () => `token.${++tokenCount}.safe`};
+  const proof: PracticeAccountProof = {subject: SUBJECT, signal: controller.signal, freshIdentityToken: async () => `token.${++tokenCount}.safe`};
   const access: PracticeAccountAccess = {...proof, accountId: ACCOUNT};
   return {...options, calls, controller, proof, access, session: () => new PracticeSession(options),
     account: () => new PracticeSession({...options, account: access}), connect: createProductAccountConnector(options)};
@@ -191,7 +191,7 @@ test('signed-in paper commit replays the exact durable command with a fresh bear
 
 test('abort during token acquisition dispatches no request even if the old token eventually resolves', async () => {
   const h = make(); let release!: (token: string) => void;
-  const proof = {...h.proof, freshAccessToken: () => new Promise<string>(resolve => {release = resolve;})};
+  const proof = {...h.proof, freshIdentityToken: () => new Promise<string>(resolve => {release = resolve;})};
   const request = h.client.openAccount(proof); h.controller.abort(); await rejects(request, 'PRACTICE_ABORTED');
   release('old.account.token'); await new Promise(resolve => setTimeout(resolve, 0)); assert.equal(h.calls.length, 0);
 });

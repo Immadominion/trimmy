@@ -848,7 +848,7 @@ RelationshipsController _relationships(
       client: transport,
       baseUri: Uri.parse('https://api.example'),
       accountId: _account,
-      accessToken: () async => const PracticeAccessToken(
+      identityToken: () async => const PracticeIdentityToken(
         accountId: _account,
         token: 'header.payload.signature',
       ),

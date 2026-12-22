@@ -51,7 +51,7 @@ export class ProductApiClient {
       if (options.body !== undefined) headers['Content-Type'] = 'application/json';
       if (account) {
         parsePracticeSubject(account.subject);
-        const token = await account.freshAccessToken();
+        const token = await account.freshIdentityToken();
         if (controller.signal.aborted) throw new PracticeError('PRACTICE_ABORTED', 'Request cancelled.');
         if (typeof token !== 'string' || !/^[A-Za-z0-9._~-]{1,16384}$/u.test(token)) throw new PracticeError('PRACTICE_ACCOUNT_REQUIRED', 'Sign in again to continue.', 401);
         headers['Authorization'] = `Bearer ${token}`;

@@ -46,6 +46,8 @@ import type {RelationshipSafetyReadiness} from './relationship-safety-config.js'
 export interface PracticeRuntimeConfig {
   readonly appId: string;
   readonly verificationKey: string;
+  /** False when PRIVY_ACCESS_TOKENS is "refuse": only identity tokens sign a request in. */
+  readonly acceptAccessTokens: boolean;
   readonly database: PoolConfig;
   readonly browserOrigins: readonly string[];
   readonly guestSource: GuestCreationSourceConfig;
@@ -118,8 +120,11 @@ export function readPracticeRuntimeConfig(env: Readonly<Record<string, string | 
     if (!/^[a-zA-Z0-9_.-]{1,63}$/.test(database) || !/^[a-zA-Z0-9_.@-]{1,128}$/.test(user) ||
         !password || password.length > 512 || /[\x00-\x1f\x7f]/.test(password) ||
         !Number.isInteger(port) || port < 1 || port > 65535) invalid();
+    const accessTokens = env['PRIVY_ACCESS_TOKENS'];
+    if (accessTokens !== undefined && accessTokens !== '' && accessTokens !== 'accept' && accessTokens !== 'refuse') invalid();
     return Object.freeze({
       appId,
+      acceptAccessTokens: accessTokens !== 'refuse',
       browserOrigins,
       guestSource,
       relationshipModerationRole,
@@ -165,13 +170,21 @@ export interface PracticeRuntime {
 export function createPracticeRuntime(config: PracticeRuntimeConfig | null): PracticeRuntime {
   if (!config) return {options: {}, close: async () => {}};
   // Validate the public verification key before creating a pool.
-  const verifier = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey});
+  const verifier = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey,
+    acceptAccessTokens: config.acceptAccessTokens});
   const pool = new Pool(config.database);
-  pool.on('error', () => { process.stderr.write('Practice database connection failed.\n'); });
+  // Orders and transfers have connections of their own. Only a request with a
+  // verified sign-in ever takes one, so a flood of guest or anonymous requests
+  // cannot leave someone's trade waiting for the database.
+  const moneyPool = new Pool({...config.database, max: 4, application_name: 'trimmy-money-api'});
+  for (const each of [pool, moneyPool]) {
+    each.on('error', () => { process.stderr.write('Practice database connection failed.\n'); });
+  }
   const accounts = new PostgresPracticeAccounts(pool);
   const sessions = {verifier, accounts};
   const authenticate = createPracticeAuthenticator(sessions);
-  const authenticateContext = createPracticeAccountContextAuthenticator(sessions);
+  const authenticateContext = createPracticeAccountContextAuthenticator(
+    {verifier, accounts: new PostgresPracticeAccounts(moneyPool)});
   const invitationsRepository = new PostgresInvitationsRepository(pool, undefined,
     config.relationshipModerationRole);
   const accountClosureRepository = new PostgresAccountClosure(pool,
@@ -193,14 +206,14 @@ export function createPracticeRuntime(config: PracticeRuntimeConfig | null): Pra
     accountClosureRepository,
     socialRelationshipsRepository,
     relationshipSafetyReadiness: () => relationshipReadiness.ready(),
-    walletBindings: new PostgresWalletBindingStore(pool),
-    walletChallenges: new PostgresWalletPossessionChallengeStore(pool),
+    walletBindings: new PostgresWalletBindingStore(moneyPool),
+    walletChallenges: new PostgresWalletPossessionChallengeStore(moneyPool),
     paperTradingRepository: new PostgresPaperTradingRepository(pool),
     guestSessionRepository,
-    liveOrderStore: new PostgresLiveOrderStore(pool),
-    walletTransferStore: new PostgresWalletTransferStore(pool),
+    liveOrderStore: new PostgresLiveOrderStore(moneyPool),
+    walletTransferStore: new PostgresWalletTransferStore(moneyPool),
     pushStore: postgresPush(pool),
-    orderRecoveryStore: postgresOrderRecovery(pool),
+    orderRecoveryStore: postgresOrderRecovery(moneyPool),
     options: {
       reminders: {authenticate: reminderAuthenticator(authenticate, guestSessionRepository), store: postgresReminders(pool)},
       events: {authenticate: productEventLinkAuthenticator(authenticate, guestSessionRepository), store: postgresProductEvents(pool)},
@@ -240,6 +253,6 @@ export function createPracticeRuntime(config: PracticeRuntimeConfig | null): Pra
       // Readiness checks this pool only. Providers stay out of it by design.
       readiness: new PostgresReadinessProbe(pool, {requiredVersion: '0040_push_language'}),
     },
-    close: () => pool.end(),
+    close: async () => { await Promise.all([pool.end(), moneyPool.end()]); },
   };
 }

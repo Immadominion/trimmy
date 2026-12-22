@@ -119,6 +119,50 @@ test('a lost send reply recovers its persisted review, including after closing a
 });
 
 
+test('a reviewed send this sheet did not ask for is never offered for a signature', async () => {
+  const page = await moneyPage();
+  // The API claims an unfinished send to someone the person never typed.
+  const planted = {...review(page.user.address, {destination: 'Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8'}), status: 'reviewed', signature: null};
+  page.server.reply = call => call.path.startsWith('/v1/wallet/transfers/recovery') ? Response.json({transfer: planted}) : undefined;
+  function Open() {const money = useMoney(); useEffect(() => money.openSend(), []); return null;}
+  try {
+    await page.render(createElement(Open));
+    await page.waitFor(() => page.button('Review send')?.disabled === false, 'an empty send form');
+    assert.equal(page.button('Send now'), undefined);
+    assert.equal(page.dom.window.document.querySelector('[data-testid="send-review-destination"]'), null);
+    assert.equal(page.dom.window.document.querySelector<HTMLInputElement>('[data-testid="send-destination"]')?.value, '');
+    assert.equal(page.privy.signs, 0);
+  } finally {await page.close();}
+});
+
+test('a send the API never received returns to the same review, not to another', async () => {
+  const page = await moneyPage();
+  const valid = {...review(page.user.address), unsignedTransaction: (await buildSendReview({wallet: page.user.address})).unsignedTransaction};
+  let recovered: unknown = null;
+  page.server.reply = call => {
+    if (call.path.startsWith('/v1/wallet/transfers/recovery')) return Response.json({transfer: recovered});
+    if (call.path === '/v1/wallet/transfers/preview') return Response.json(valid);
+    if (call.path === '/v1/wallet/transfers/execute') throw Error('connection lost before the API');
+    return undefined;
+  };
+  function Open() {const money = useMoney(); useEffect(() => money.openSend(), []); return null;}
+  const destination = () => page.dom.window.document.querySelector('[data-testid="send-review-destination"]')?.textContent;
+  try {
+    await page.render(createElement(Open));
+    await page.waitFor(() => page.button('Review send')?.disabled === false, 'send ready');
+    await page.type('[data-testid="send-destination"]', FRIEND); await page.type('[data-testid="send-amount"]', '5');
+    await page.click('Review send'); await page.waitFor(() => !!page.button('Send now'), 'review');
+    recovered = {...valid, status: 'reviewed', signature: null};
+    await page.click('Send now');
+    await page.waitFor(() => page.button('Send now')?.disabled === false, 'the same review again');
+    assert.equal(destination(), FRIEND);
+    recovered = {...review(page.user.address, {destination: 'Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8'}), status: 'reviewed', signature: null};
+    await page.click('Send now');
+    await page.waitFor(() => !!page.button('Review send'), 'back to the form');
+    assert.equal(page.button('Send now'), undefined);
+  } finally {await page.close();}
+});
+
 test('send storage failures prevent submission and recovery ids stay scoped to the account', async () => {
   const saved = new Map<string, string>();
   const storage = {getItem: (key: string) => saved.get(key) ?? null,

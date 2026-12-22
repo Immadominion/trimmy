@@ -16,13 +16,13 @@ export interface PracticeAccountAuth {
   readonly busy: boolean;
   login(): void;
   logout(): Promise<void>;
-  freshAccessToken(expectedSubject: string): Promise<string | null>;
+  freshIdentityToken(expectedSubject: string): Promise<string | null>;
 }
 
 const guest: PracticeAccountAuth = Object.freeze({
   enabled: false, ready: true, authenticated: false, subject: null, apiOrigin: null,
   errorCode: null, busy: false, login: () => {}, logout: async () => {},
-  freshAccessToken: async () => null,
+  freshIdentityToken: async () => null,
 });
 export const PracticeAccountAuthContext = createContext<PracticeAccountAuth>(guest);
 export function usePracticeAccountAuth(): PracticeAccountAuth { return useContext(PracticeAccountAuthContext); }
@@ -137,14 +137,14 @@ const ConfiguredProvider = lazy(async () => {
       }
     }, [reader]);
 
-    const freshAccessToken = useCallback((expectedSubject: string) =>
-      reader.read(expectedSubject, () => nativeRef.current.getAccessToken()), [reader]);
+    const freshIdentityToken = useCallback((expectedSubject: string) =>
+      reader.read(expectedSubject, () => nativeRef.current.getIdentityToken()), [reader]);
     const value: PracticeAccountAuth = {
       enabled: true, ready: native.ready, authenticated: subject !== null, subject,
       apiOrigin: config.apiOrigin,
       errorCode: native.error ? 'PRACTICE_AUTH_UNAVAILABLE' : errorCode,
       busy: pending.current !== null || logoutPending.current,
-      login, logout, freshAccessToken,
+      login, logout, freshIdentityToken,
     };
     return <PracticeAccountAuthContext.Provider value={value}>{children}</PracticeAccountAuthContext.Provider>;
   }

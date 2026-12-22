@@ -290,7 +290,7 @@ class WalletTransferClient {
     Map<String, String>? query,
   }) async {
     if (!current) throw const SendFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current || token.accountId != _identity) {
       throw const SendFailure('ACCOUNT_REQUIRED');
     }
@@ -479,6 +479,10 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
   final _amount = TextEditingController();
   String? _assetId;
   SendReview? _review;
+
+  /// The review this screen asked for, from what was typed here. No other one
+  /// can be confirmed.
+  SendReview? _asked;
   _Stage _stage = _Stage.details;
   // `_recovering` is the check for an earlier send when the sheet opens: it
   // holds the form but, unlike a send in progress, never stops closing.
@@ -527,15 +531,26 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
         if (_ownAddress != null && review.from != _ownAddress) {
           throw const SendFailure('WALLET_CHANGED');
         }
+        if (row['status'] == 'reviewed') {
+          // Never sent, so nothing is in flight. Only the send typed on this
+          // screen returns to its review; any other one is not offered for a
+          // signature: it is typed again.
+          final asked = _asked;
+          final own =
+              asked != null &&
+              asked.id == review.id &&
+              asked.unsignedTransaction == review.unsignedTransaction;
+          setState(() {
+            _review = own ? asked : null;
+            _stage = own ? _Stage.review : _Stage.details;
+          });
+          return;
+        }
         setState(() {
           _review = review;
           _signature = row['signature'] as String?;
           _status = row['status'] as String;
-          _stage = _status == 'reviewed'
-              ? _Stage.review
-              : _status == 'pending'
-              ? _Stage.sending
-              : _Stage.done;
+          _stage = _status == 'pending' ? _Stage.sending : _Stage.done;
         });
         if (_status == 'pending') _watch();
       }
@@ -637,7 +652,7 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
       }
       if (!mounted) return;
       setState(() {
-        _review = review;
+        _review = _asked = review;
         _stage = _Stage.review;
       });
     } on SendFailure catch (failure) {
@@ -661,22 +676,22 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
       _error = null;
     });
     try {
-      await checkSendTransaction(
-        transaction: review.unsignedTransaction,
-        from: review.from,
-        destination: review.destination,
-        assetId: review.assetId,
-        decimals: review.decimals,
-        amountRaw: review.amountRaw,
-        receivedRaw: review.receivedRaw,
-        createsAccount: review.createsAccount,
-        networkFeeLamports: review.networkFeeLamports,
-        accountRentLamports: review.accountRentLamports,
-      );
-      final signed = await widget.account.signReviewedStockTransaction(
+      final signed = await widget.account.signReviewedTransaction(
         wallet: review.from,
         transaction: review.unsignedTransaction,
         expiresAt: review.expiresAt,
+        check: (transaction) => checkSendTransaction(
+          transaction: transaction,
+          from: review.from,
+          destination: review.destination,
+          assetId: review.assetId,
+          decimals: review.decimals,
+          amountRaw: review.amountRaw,
+          receivedRaw: review.receivedRaw,
+          createsAccount: review.createsAccount,
+          networkFeeLamports: review.networkFeeLamports,
+          accountRentLamports: review.accountRentLamports,
+        ),
       );
       final signature = await _client.execute(review, signed);
       if (!mounted) return;
@@ -710,7 +725,7 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
           'INVALID_REVIEW',
           'INVALID_SIGNATURE',
         }.contains(failure.code)) {
-          _review = null;
+          _review = _asked = null;
           _stage = _Stage.details;
         }
       });
@@ -770,7 +785,7 @@ class _SendMoneyFlowState extends State<SendMoneyFlow> {
                 ? null
                 : _stage == _Stage.review
                 ? () => setState(() {
-                    _review = null;
+                    _review = _asked = null;
                     _stage = _Stage.details;
                   })
                 : widget.onBack,

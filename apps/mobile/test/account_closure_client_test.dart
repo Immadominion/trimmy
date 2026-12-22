@@ -48,9 +48,9 @@ AccountClosureClient _client(
   client: transport,
   baseUri: _base,
   accountId: account,
-  accessToken: () async {
+  identityToken: () async {
     if (tokenError != null) throw tokenError;
-    return PracticeAccessToken(accountId: tokenAccount, token: token);
+    return PracticeIdentityToken(accountId: tokenAccount, token: token);
   },
 );
 
@@ -229,8 +229,8 @@ void main() {
           client: _stub(),
           baseUri: base,
           accountId: _account,
-          accessToken: () async =>
-              PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+          identityToken: () async =>
+              PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
         ),
         throwsA(isA<AccountClosureException>()),
         reason: base.toString(),
@@ -241,8 +241,8 @@ void main() {
         client: _stub(),
         baseUri: _base,
         accountId: 'not-a-uuid',
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
       ),
       throwsA(isA<AccountClosureException>()),
     );
@@ -252,8 +252,8 @@ void main() {
         client: _stub(),
         baseUri: Uri.parse('http://127.0.0.1:4100'),
         accountId: _account,
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
       ),
       throwsA(isA<AccountClosureException>()),
     );
@@ -262,8 +262,8 @@ void main() {
         client: _stub(),
         baseUri: Uri.parse('http://127.0.0.1:4100'),
         accountId: _account,
-        accessToken: () async =>
-            PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+        identityToken: () async =>
+            PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
         allowLoopbackForTests: true,
       ).accountId,
       _account,

@@ -8,7 +8,7 @@ import type {LiveOrderClient} from './live-order-client.js';
 import type {TradingCapabilities} from './live-trading.js';
 import type {LiveOrderSession} from './order-session.js';
 import type {IssuerTermsStore} from './stores.js';
-import type {WalletSetupOutcome, WalletState} from './wallet-controller.js';
+import type {DepositAddress, WalletSetupOutcome, WalletState} from './wallet-controller.js';
 import type {TransferReview, WalletTransferClient} from './wallet-transfer-client.js';
 
 /** Sending money out of the account's wallet (wallet-transfer-client.ts). */
@@ -32,6 +32,8 @@ export interface MoneyApi {
   /** Holdings read within the observation window and past any confirmed trade. */
   readonly walletFresh: boolean;
   readonly walletSdk: 'unavailable' | 'loading' | 'ready';
+  /** The one address to show for receiving money, checked against this device's own wallet. Null before a wallet exists. */
+  readonly depositAddress: DepositAddress | null;
   readonly canSetUpWallet: boolean;
   setUpWallet(): Promise<WalletSetupOutcome>;
   refreshWallet(): Promise<void>;
@@ -56,7 +58,7 @@ export interface MoneyApi {
 export const closedWallet: WalletState = Object.freeze({phase: 'closed', issue: null, context: null, holdings: null, freshUntil: null,
   checked: false, setupBusy: false, signing: false});
 const guest: MoneyApi = Object.freeze({available: false, accountId: null, real: false, setReal() {}, wallet: closedWallet,
-  walletFresh: false, walletSdk: 'unavailable', canSetUpWallet: false, setUpWallet: async () => 'unavailable' as const,
+  walletFresh: false, walletSdk: 'unavailable', depositAddress: null, canSetUpWallet: false, setUpWallet: async () => 'unavailable' as const,
   refreshWallet: async () => {}, capabilities: null, capabilitiesFailed: false, refreshCapabilities: async () => {},
   terms: null, orders: null, createOrderSession: () => null, fundWalletOpen: false, openFundWallet() {}, closeFundWallet() {},
   transfers: null, sendOpen: false, openSend() {}, closeSend() {}});

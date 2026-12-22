@@ -72,7 +72,7 @@ void main() {
         final sessions = HttpPracticeSessionClient(
           client: client,
           baseUri: uri,
-          accessToken: () async => token!,
+          identityToken: () async => token!,
           allowLoopbackForTests: true,
         );
         final accountId = await sessions.openSession();
@@ -81,8 +81,8 @@ void main() {
           client: client,
           baseUri: uri,
           accountId: accountId,
-          accessToken: () async =>
-              PracticeAccessToken(accountId: accountId, token: token!),
+          identityToken: () async =>
+              PracticeIdentityToken(accountId: accountId, token: token!),
           allowLoopbackForTests: true,
         );
         var session = await AccountProgressSession.open(
@@ -156,7 +156,7 @@ void main() {
         final otherId = await HttpPracticeSessionClient(
           client: client,
           baseUri: uri,
-          accessToken: () async => otherToken!,
+          identityToken: () async => otherToken!,
           allowLoopbackForTests: true,
         ).openSession();
         expect(otherId, isNot(accountId));
@@ -164,8 +164,8 @@ void main() {
           client: client,
           baseUri: uri,
           accountId: otherId,
-          accessToken: () async =>
-              PracticeAccessToken(accountId: otherId, token: otherToken!),
+          identityToken: () async =>
+              PracticeIdentityToken(accountId: otherId, token: otherToken!),
           allowLoopbackForTests: true,
         );
         expect((await otherTransport.getProgress()).revision, 0);

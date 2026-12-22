@@ -106,7 +106,7 @@ test('community follow and block paths always carry a lowercase socialId, with n
       block: {socialId: path.split('/').at(-1), handle: null, revision: 1, blocked: true, updatedAt: AT}});
     return Response.json({schemaVersion: 1, block: {socialId: path.split('/').at(-1), revision: 0, blocked: false, updatedAt: null}});
   }});
-  const account = {subject: 'did:privy:lowercaseTester', freshAccessToken: async () => 'token', signal: new AbortController().signal};
+  const account = {subject: 'did:privy:lowercaseTester', freshIdentityToken: async () => 'token', signal: new AbortController().signal};
   const upper = '9A9A9A9A-9A9A-4A9A-8A9A-9A9A9A9A9A9A';
   await communityApi.follow(api, account, upper, true, true);
   await communityApi.block(api, account, upper);

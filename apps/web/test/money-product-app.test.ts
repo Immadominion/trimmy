@@ -13,7 +13,7 @@ import {ACCOUNT_ID, SUBJECT} from './support/money-fixtures.js';
 
 function token(subject = SUBJECT) {
   const at = Math.floor(Date.now() / 1000), encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${encode({alg: 'ES256', typ: 'JWT'})}.${encode({sub: subject, aud: 'testApp', iss: 'privy.io', sid: 'session', iat: at - 5, exp: at + 300})}.c3ludGhldGlj`;
+  return `${encode({alg: 'ES256', typ: 'JWT'})}.${encode({sub: subject, aud: 'testApp', iss: 'privy.io', linked_accounts: '[]', iat: at - 5, exp: at + 300})}.c3ludGhldGlj`;
 }
 
 async function signedInApp() {
@@ -52,7 +52,7 @@ async function signedInApp() {
   }) as typeof fetch;
   const authSdk: ProductAuthSdkPort = {
     PrivyProvider: props => props.children as never,
-    usePrivy: () => ({ready: true, authenticated: true, user: {id: SUBJECT}, error: false, getAccessToken: async () => token(), logout: async () => {}}),
+    usePrivy: () => ({ready: true, authenticated: true, user: {id: SUBJECT}, error: false, getIdentityToken: async () => token(), logout: async () => {}}),
     useLoginWithEmail: () => ({sendCode: async () => {}, loginWithCode: async () => {}}),
     useLoginWithOAuth: () => ({status: 'initial', initOAuth: async () => {}}),
   };

@@ -15,7 +15,8 @@ class SolanaInstruction {
 }
 
 /// Bounded legacy/v0 parser. Lookup descriptors are counted, never trusted as
-/// resolved addresses. The direct-send policy refuses all lookups.
+/// resolved addresses: an account index past [accounts] has no known address.
+/// The direct-send policy refuses all lookups.
 class ReviewedTransaction {
   ReviewedTransaction._(
     this.bytes,
@@ -25,14 +26,18 @@ class ReviewedTransaction {
     this.writable,
     this.instructions,
     this.lookupCount,
-    this.signerSlot,
-  );
+    this.signerSlot, {
+    required this.versioned,
+  });
   final Uint8List bytes, message;
   final List<List<int>> signatures;
   final List<String> accounts;
   final List<bool> writable;
   final List<SolanaInstruction> instructions;
   final int lookupCount, signerSlot;
+
+  /// A version 0 message; false for the older format.
+  final bool versioned;
 
   factory ReviewedTransaction.parse(String encoded, String wallet) {
     try {
@@ -114,6 +119,7 @@ class ReviewedTransaction {
         instructions,
         lookups,
         slot,
+        versioned: versioned,
       );
     } on WalletTradeException {
       rethrow;

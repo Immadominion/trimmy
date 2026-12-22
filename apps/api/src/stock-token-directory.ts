@@ -106,6 +106,8 @@ const RPC_ERRORS = Object.freeze({
 });
 const LISTED_CATEGORIES = new Set(['equity', 'etf', 'commodity']);
 const REFUSAL_RETRY_MS = 30 * 60_000;
+/** An order naming a token the last sweep did not list may start one new sweep, this often at most. */
+const ORDER_SWEEP_INTERVAL_MS = 60_000;
 
 export interface StockTokenDirectoryOptions {
   readonly rpcUrl: string;
@@ -135,6 +137,8 @@ export class StockTokenDirectory {
   readonly #refused = new Map<string, {readonly refused: StockTokenRefused; readonly at: number}>();
   #sweep: Promise<void> | null = null;
   #lastSweep = Number.NEGATIVE_INFINITY;
+  /** When an order last started a sweep, whether or not that sweep succeeded. */
+  #lastOrderSweep = Number.NEGATIVE_INFINITY;
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: StockTokenDirectoryOptions) {
@@ -206,15 +210,20 @@ export class StockTokenDirectory {
     const known = findStockTradingAsset(assetId, mint);
     if (known || this.#known(mint)) return known;
     if (!STOCK_MINT_PATTERN.test(mint) || !STOCK_ASSET_ID_PATTERN.test(assetId)) return undefined;
-    // The curated source must list this token under this company.
-    let listedUnder = this.#listed.get(mint);
-    if (listedUnder === undefined && this.#discovery) {
-      try {
-        const page = await this.#discovery.variants({assetId});
-        if (page.variants.some(variant => variant.mint === mint)) listedUnder = assetId;
-      } catch { return undefined; }
+    // The curated source must list this token under this company, as a stock, fund or
+    // commodity. Only the catalog sweep knows a listing's category: a token that is
+    // merely a variant of some asset the source carries (any asset, of any kind) is
+    // not enough, because every on-chain value checked below can be copied onto a
+    // lookalike mint by whoever creates it.
+    if (!this.#listed.has(mint) && this.#discovery?.catalog &&
+        this.#now() - Math.max(this.#lastSweep, this.#lastOrderSweep) >= ORDER_SWEEP_INTERVAL_MS) {
+      // The attempt counts, not its success: a failing source is not asked again and again.
+      this.#lastOrderSweep = this.#now();
+      try { await this.refresh(); } catch { return undefined; }
+      const swept = findStockTradingAsset(assetId, mint);
+      if (swept) return swept;
     }
-    if (listedUnder !== assetId) return undefined;
+    if (this.#listed.get(mint) !== assetId) return undefined;
     await this.#check([{mint, assetId}]);
     return findStockTradingAsset(assetId, mint);
   }

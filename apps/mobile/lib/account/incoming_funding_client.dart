@@ -50,7 +50,7 @@ class HttpIncomingFundingClient implements IncomingFundingClient {
     required this.client,
     required this.origin,
     required this.accountId,
-    required this.accessToken,
+    required this.identityToken,
     required this.isCurrent,
     this.timeout = const Duration(seconds: 15),
     bool allowLoopbackForTests = false,
@@ -70,7 +70,7 @@ class HttpIncomingFundingClient implements IncomingFundingClient {
   final http.Client client;
   final Uri origin;
   final String accountId;
-  final Future<PracticeAccessToken> Function() accessToken;
+  final Future<PracticeIdentityToken> Function() identityToken;
   final bool Function() isCurrent;
   final Duration timeout;
   bool _closed = false;
@@ -89,7 +89,7 @@ class HttpIncomingFundingClient implements IncomingFundingClient {
       if (!abort.isCompleted) abort.complete();
     });
     try {
-      final token = await accessToken().timeout(timeout);
+      final token = await identityToken().timeout(timeout);
       _check();
       if (abort.isCompleted) throw const FundingFailure('TIMEOUT');
       if (token.accountId != accountId ||

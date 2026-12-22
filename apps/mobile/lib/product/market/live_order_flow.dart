@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../account/account_amounts.dart';
 import '../../account/account_controller.dart';
 import '../../account/account_data_models.dart';
+import '../../account/trade_transaction_policy.dart';
 import '../../ui_review/review_animated_splash.dart';
 import '../design/product_components.dart';
 import '../design/product_notice.dart';
@@ -142,7 +143,7 @@ class LiveOrderClient {
     Map<String, dynamic>? body,
   ]) async {
     if (!current) throw const LiveOrderFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current || token.accountId != _identity) {
       throw const LiveOrderFailure('ACCOUNT_REQUIRED');
     }
@@ -266,6 +267,11 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
   final _amountFocus = FocusNode();
   final _termsKey = GlobalKey();
   Map<String, dynamic>? _order;
+
+  /// What the person asked for on this screen, from their own entry: the order
+  /// it produced, and the trade a transaction must match to be signed.
+  ({String orderId, String side, String input, String output, String raw})?
+  _entered;
   LiveTradingCapabilities? _capabilities;
   Timer? _poll, _noticeTimer, _quoteTimer;
   // The message sits below the form; a new one is scrolled into view.
@@ -714,6 +720,11 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
       _error = null;
       _fundingNeeded = false;
     });
+    // The trade as entered, fixed here: the reply is compared with it, and so is
+    // the transaction before it is signed.
+    final side = _sell ? 'sell' : 'buy';
+    final input = _sell ? asset.mint : liveUsdcMint;
+    final output = _sell ? liveUsdcMint : asset.mint;
     try {
       await _refreshBalance();
       if (!mounted || !_client.current) return;
@@ -726,7 +737,7 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
       final order = await _client.request('preview', {
         'assetId': asset.assetId,
         'variantMint': asset.mint,
-        'side': _sell ? 'sell' : 'buy',
+        'side': side,
         'amountRaw': raw,
         // Issuer-aware servers require the tick. Older servers reject any
         // field they do not know, and they list only xStocks.
@@ -740,14 +751,23 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
       if (order == null ||
           order['status'] != 'reviewed' ||
           terms is! Map ||
-          terms['side'] != (_sell ? 'sell' : 'buy') ||
+          terms['side'] != side ||
           terms['inputAmountRaw'] != raw ||
-          terms['inputMint'] != (_sell ? asset.mint : liveUsdcMint) ||
-          terms['outputMint'] != (_sell ? liveUsdcMint : asset.mint)) {
+          terms['inputMint'] != input ||
+          terms['outputMint'] != output) {
         throw const LiveOrderFailure('INVALID_REVIEW');
       }
       if (mounted) {
-        setState(() => _order = order);
+        setState(() {
+          _order = order;
+          _entered = (
+            orderId: order['id'] as String,
+            side: side,
+            input: input,
+            output: output,
+            raw: raw,
+          );
+        });
         _watchQuote();
       }
     } on LiveOrderFailure catch (error) {
@@ -793,16 +813,35 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
       _expireQuote();
       return;
     }
+    // Only an order this screen asked for can be confirmed, and only against
+    // that entry.
+    final entered = _entered;
+    if (entered == null || entered.orderId != order['id']) {
+      _editAmount();
+      _notice(_failureNotice(const LiveOrderFailure('INVALID_REVIEW')));
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     var dispatchStarted = false;
     try {
-      final signed = await widget.account.signReviewedStockTransaction(
-        wallet: order['wallet'] as String,
+      final wallet = order['wallet'] as String, terms = order['terms'] as Map;
+      final signed = await widget.account.signReviewedTransaction(
+        wallet: wallet,
         transaction: order['transaction'] as String,
         expiresAt: expiry,
+        check: (transaction) => checkTradeTransaction(
+          transaction: transaction,
+          wallet: wallet,
+          route: terms['route'] as String?,
+          side: entered.side,
+          inputMint: entered.input,
+          outputMint: entered.output,
+          inputAmountRaw: entered.raw,
+          minimumOutputAmountRaw: terms['minimumOutputAmountRaw'] as String,
+        ),
       );
       if (!mounted || !_client.current) return;
       await _remember(order['id'] as String);
@@ -885,10 +924,11 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
 
   Future<void> _openTerms(LiveTradingIssuer issuer) async {
     try {
-      if (!await launchUrl(
-        issuer.termsUrl,
-        mode: LaunchMode.externalApplication,
-      )) {
+      if (!isIssuerSite(issuer.termsUrl) ||
+          !await launchUrl(
+            issuer.termsUrl,
+            mode: LaunchMode.externalApplication,
+          )) {
         _notice((l10n, _) => l10n.liveOrderTermsOpenFailed);
       }
     } catch (_) {

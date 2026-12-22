@@ -17,7 +17,7 @@ export interface ProductAuthSdkPort {
     ready: boolean; authenticated: boolean; error: boolean;
     /** Display-only: the sign-in methods linked to this user, never stored. */
     user: {id: string; logins?: readonly {method: 'email' | 'google' | 'x'; label: string}[]} | null;
-    getAccessToken(): Promise<string | null>; logout(): Promise<void>;
+    getIdentityToken(): Promise<string | null>; logout(): Promise<void>;
   };
   useLoginWithEmail(callbacks: ProductAuthSdkCallbacks): {
     sendCode(options: {email: string}): Promise<void>;

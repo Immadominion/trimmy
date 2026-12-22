@@ -23,6 +23,28 @@ Map<String, Object?> capabilities() => {
   ],
 };
 void main() {
+  test("terms open only on an issuer's own site", () {
+    for (final link in [
+      'https://assets.backed.fi/legal-documentation',
+      'https://support.backpack.exchange/legal/general-legal/user-agreement',
+      'https://docs.ondo.finance/ondo-stocks/eligibility',
+      'https://url.prestocks.com/terms-of-service',
+      'https://terms.tessera.pe/terms-and-conditions',
+    ]) {
+      expect(isIssuerSite(Uri.parse(link)), isTrue, reason: link);
+    }
+    for (final link in [
+      'https://backed.fi.example/terms',
+      'https://notbacked.fi/terms',
+      'https://evil.example/backed.fi',
+      'https://backed.fi@evil.example/',
+      'http://assets.backed.fi/legal-documentation',
+      'javascript:alert(1)',
+    ]) {
+      expect(isIssuerSite(Uri.parse(link)), isFalse, reason: link);
+    }
+  });
+
   test(
     'exact conversions retain small fractions and reject ambiguous input',
     () {

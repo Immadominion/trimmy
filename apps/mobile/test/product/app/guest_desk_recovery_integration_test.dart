@@ -26,7 +26,8 @@ class _SignedOutAuth implements PracticeAuth {
   @override
   Future<void> initialize() async {}
   @override
-  Future<String?> accessToken({required String expectedSubject}) async => null;
+  Future<String?> identityToken({required String expectedSubject}) async =>
+      null;
   @override
   Future<PracticeSignInResult> signInWithOAuth(
     PracticeOAuthProvider provider,
@@ -55,7 +56,7 @@ class _SignedInAuth implements PracticeAuth {
   @override
   Future<void> initialize() async {}
   @override
-  Future<String?> accessToken({required String expectedSubject}) async =>
+  Future<String?> identityToken({required String expectedSubject}) async =>
       expectedSubject == 'subject-a' ? 'safe.token' : null;
   @override
   Future<PracticeSignInResult> signInWithOAuth(

@@ -110,16 +110,17 @@ void main() {
         }
         throw StateError('Unexpected request ${request.method} ${request.url}');
       });
-      Future<PracticeAccessToken> token() async => const PracticeAccessToken(
-        accountId: _account,
-        token: 'header.payload.signature',
-      );
+      Future<PracticeIdentityToken> token() async =>
+          const PracticeIdentityToken(
+            accountId: _account,
+            token: 'header.payload.signature',
+          );
       final relationships = RelationshipsController(
         client: HttpRelationshipsClient(
           client: transport,
           baseUri: _base,
           accountId: _account,
-          accessToken: token,
+          identityToken: token,
         ),
         mutationId: () => _mutation,
       );
@@ -128,7 +129,7 @@ void main() {
           client: transport,
           baseUri: _base,
           accountId: _account,
-          accessToken: token,
+          identityToken: token,
         ),
       );
       addTearDown(() {

@@ -67,7 +67,7 @@ test('signing in with an expired guest desk keeps it preserved without sending a
   storage.setItem(key, JSON.stringify(record));
   const session = new PracticeSession({client, storage, locks});
   assert.equal(session.guestRecovery, 'expired');
-  const account = {subject: 'did:privy:recoveryTester', freshAccessToken: async () => 'token', signal: new AbortController().signal};
+  const account = {subject: 'did:privy:recoveryTester', freshIdentityToken: async () => 'token', signal: new AbortController().signal};
   assert.equal(await session.claimForAccount(account), 'preserved');
   assert.equal(api.calls.some(call => call.path === '/v1/guest/claim'), false);
   assert.equal(session.claimFailureCode, 'GUEST_SESSION_EXPIRED');

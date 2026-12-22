@@ -56,7 +56,7 @@ http.StreamedResponse _response(
 
 HttpWalletPossessionClient _create(
   _Client transport, {
-  Future<PracticeAccessToken> Function()? accessToken,
+  Future<PracticeIdentityToken> Function()? identityToken,
   DateTime Function()? now,
   Duration timeout = const Duration(seconds: 1),
 }) {
@@ -64,9 +64,9 @@ HttpWalletPossessionClient _create(
     client: transport,
     baseUri: Uri.parse('https://api.example.test'),
     accountId: _account,
-    accessToken:
-        accessToken ??
-        () async => const PracticeAccessToken(
+    identityToken:
+        identityToken ??
+        () async => const PracticeIdentityToken(
           accountId: _account,
           token: 'test.bearer',
         ),
@@ -88,7 +88,7 @@ void main() {
       );
       final client = _create(
         transport,
-        accessToken: () async => PracticeAccessToken(
+        identityToken: () async => PracticeIdentityToken(
           accountId: ++reads == 1 ? _account : _otherAccount,
           token: 'test.bearer',
         ),
@@ -157,9 +157,9 @@ void main() {
       final client = _create(
         transport,
         now: () => throw StateError('private clock diagnostic'),
-        accessToken: () async {
+        identityToken: () async {
           reads++;
-          return const PracticeAccessToken(
+          return const PracticeIdentityToken(
             accountId: _account,
             token: 'test.bearer',
           );
@@ -186,7 +186,7 @@ void main() {
       );
       final client = _create(
         transport,
-        accessToken: () async => PracticeAccessToken(
+        identityToken: () async => PracticeIdentityToken(
           accountId: _account,
           token: 'bearer-${++tokenReads}',
         ),
@@ -241,7 +241,7 @@ void main() {
       final transport = _Client((_) async => throw StateError('no network'));
       final client = _create(
         transport,
-        accessToken: () async => const PracticeAccessToken(
+        identityToken: () async => const PracticeIdentityToken(
           accountId: _otherAccount,
           token: 'secret-token',
         ),
@@ -265,8 +265,8 @@ void main() {
         final transport = _Client((_) async => throw StateError('no network'));
         final client = _create(
           transport,
-          accessToken: () async =>
-              PracticeAccessToken(accountId: _account, token: token),
+          identityToken: () async =>
+              PracticeIdentityToken(accountId: _account, token: token),
         );
         await expectLater(
           client.issueChallenge(expectedWalletAddress: _wallet),
@@ -277,7 +277,8 @@ void main() {
       final transport = _Client((_) async => throw StateError('no network'));
       final client = _create(
         transport,
-        accessToken: () async => throw StateError('secret provider diagnostic'),
+        identityToken: () async =>
+            throw StateError('secret provider diagnostic'),
       );
       await expectLater(
         client.issueChallenge(expectedWalletAddress: _wallet),
@@ -328,11 +329,11 @@ void main() {
         final client = _create(
           transport,
           now: () => current,
-          accessToken: () async {
+          identityToken: () async {
             if (++reads == 2 && expireDuringToken) {
               current = DateTime.parse('2026-09-17T10:05:00Z');
             }
-            return const PracticeAccessToken(
+            return const PracticeIdentityToken(
               accountId: _account,
               token: 'test.bearer',
             );
@@ -380,11 +381,11 @@ void main() {
   );
 
   test('timeout covers a stalled token and prevents late dispatch', () async {
-    final token = Completer<PracticeAccessToken>();
+    final token = Completer<PracticeIdentityToken>();
     final transport = _Client((_) async => throw StateError('no network'));
     final client = _create(
       transport,
-      accessToken: () => token.future,
+      identityToken: () => token.future,
       timeout: const Duration(milliseconds: 5),
     );
     await expectLater(
@@ -392,7 +393,7 @@ void main() {
       throwsA(_failure(WalletPossessionFailure.timeout)),
     );
     token.complete(
-      const PracticeAccessToken(accountId: _account, token: 'late.bearer'),
+      const PracticeIdentityToken(accountId: _account, token: 'late.bearer'),
     );
     await Future<void>.delayed(Duration.zero);
     expect(transport.requests, isEmpty);
@@ -439,12 +440,12 @@ void main() {
   test(
     'single-flight refuses concurrent requests without a second bearer read',
     () async {
-      final pending = Completer<PracticeAccessToken>();
+      final pending = Completer<PracticeIdentityToken>();
       var reads = 0;
       final transport = _Client((_) async => throw StateError('no network'));
       final client = _create(
         transport,
-        accessToken: () {
+        identityToken: () {
           reads++;
           return pending.future;
         },
@@ -462,7 +463,7 @@ void main() {
       client.cancelPending();
       await checked;
       pending.complete(
-        const PracticeAccessToken(accountId: _account, token: 'late.bearer'),
+        const PracticeIdentityToken(accountId: _account, token: 'late.bearer'),
       );
       await Future<void>.delayed(Duration.zero);
       expect(transport.requests, isEmpty);
@@ -638,7 +639,7 @@ void main() {
             client: transport,
             baseUri: Uri.parse(raw),
             accountId: _account,
-            accessToken: () async => throw StateError('no credentials'),
+            identityToken: () async => throw StateError('no credentials'),
           ),
           throwsA(_failure(WalletPossessionFailure.invalidConfiguration)),
         );

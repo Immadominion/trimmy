@@ -306,9 +306,20 @@ export class SolanaMainnetStockOrderSemanticsReader {
     // the taker's canonical accounts; issuer mints and program identities retain
     // their finalized observations. Reconciliation still validates every owner,
     // mint, freeze state, delegate, movement, amount and fee as before.
-    const walletAddresses = [...new Set([candidate.taker, candidate.takerInputAssociatedAccount,
-      candidate.takerOutputAssociatedAccount, candidate.takerWrappedSolAssociatedAccount])]
-      .filter(address => addresses.includes(address));
+    // The same goes for every other small account in the transaction: a token account
+    // the taker opened moments ago is not finalized yet, and reconciliation can only
+    // protect the taker's accounts it can see. Pool and program state is left as read.
+    const recent = addresses.filter(address => {
+      const account = observed.get(address);
+      if (account === undefined) return false;
+      try {
+        const kind = decodeAccountState(account).kind;
+        return kind === 'missing' || kind === 'system' || kind === 'token_account';
+      } catch { return false; }
+    });
+    const walletAddresses = [...new Set([...[candidate.taker, candidate.takerInputAssociatedAccount,
+      candidate.takerOutputAssociatedAccount, candidate.takerWrappedSolAssociatedAccount]
+      .filter(address => addresses.includes(address)), ...recent])];
     const walletFloor = Math.max(Number(identityObservationSlot), minContextSlot ?? 0);
     const walletOutcome = await this.#rpc.call('getMultipleAccounts', [walletAddresses,
       {encoding: 'base64', commitment: 'confirmed', minContextSlot: walletFloor}]);

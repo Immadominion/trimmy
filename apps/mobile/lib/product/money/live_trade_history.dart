@@ -288,7 +288,7 @@ class LiveTradeHistoryClient {
 
   Future<Object?> _read(Uri url) async {
     if (!current) throw const LiveTradeHistoryFailure('ACCOUNT_REQUIRED');
-    final token = await account.freshAccessToken();
+    final token = await account.freshIdentityToken();
     if (!current || token.accountId != _accountId) {
       throw const LiveTradeHistoryFailure('ACCOUNT_REQUIRED');
     }

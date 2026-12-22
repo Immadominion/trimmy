@@ -190,9 +190,14 @@ export class WalletTransfers {
     }
   }
 
-  /** The destination must be a wallet: a new address, or one the System Program owns. */
-  static #checkDestination(account: Parsed | null): void {
-    if (account === null) return;
+  /** The destination must be a wallet: a new address, or one the System Program owns.
+   * An address with no account that no key can sign for is not a new wallet: it is
+   * usually someone's unopened token account, and what is sent there cannot be recovered. */
+  static #checkDestination(account: Parsed | null, destination: Address): void {
+    if (account === null) {
+      if (isOffCurveAddress(destination)) fail('DESTINATION_NOT_WALLET');
+      return;
+    }
     if (account.executable || account.owner !== SYSTEM_PROGRAM) fail('DESTINATION_NOT_WALLET');
   }
 
@@ -209,7 +214,7 @@ export class WalletTransfers {
   async #previewSol(userId: string, wallet: Address, destination: Address, amount: bigint, fundingRecipient?: string): Promise<TransferPreview> {
     const [source, target] = await this.#accounts([wallet, destination]);
     if (fundingRecipient) WalletTransfers.#checkFundingSource(source);
-    WalletTransfers.#checkDestination(target!);
+    WalletTransfers.#checkDestination(target!, destination);
     const units = 2_000n;
     const fee = BASE_FEE_LAMPORTS + (units * PRIORITY_MICRO_LAMPORTS + 999_999n) / 1_000_000n;
     const balance = source?.lamports ?? 0n;
@@ -253,7 +258,7 @@ export class WalletTransfers {
     const [targetAta] = await program.findAssociatedTokenPda({owner: destination, mint, tokenProgram});
     const [owner, source, target, targetToken] = await this.#accounts([wallet, sourceAta, destination, targetAta]);
     if (fundingRecipient) WalletTransfers.#checkFundingSource(owner);
-    WalletTransfers.#checkDestination(target!);
+    WalletTransfers.#checkDestination(target!, destination);
     if (!source || source.owner !== tokenProgram || source.info?.['mint'] !== mint || source.info?.['owner'] !== wallet) fail('INSUFFICIENT_BALANCE');
     if (source!.info?.['state'] === 'frozen') fail('ASSET_FROZEN');
     if (tokenAmount(source!.info) < amount) fail('INSUFFICIENT_BALANCE');
@@ -512,7 +517,10 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
   // status budget permits foreground polling while containing arbitrary probes.
   const budgets = {preview: new RequestBudget({perKey: 6, global: 120}), status: new RequestBudget({perKey: 30, global: 600}),
     // The app asks about a sent transfer every two seconds.
-    transferStatus: new RequestBudget({perKey: 60, global: 1_200})};
+    transferStatus: new RequestBudget({perKey: 60, global: 1_200}),
+    // Reviewing and sending have their own limits, whatever the identity lookup allows.
+    // Sending is the more generous one: a reviewed send must still be able to go out.
+    sendPreview: new RequestBudget({perKey: 10, global: 200}), sendExecute: new RequestBudget({perKey: 20, global: 400})};
   const spend = (kind: keyof typeof budgets, userId: string) => { if (!budgets[kind].take(userId)) fail('TRANSFER_BUSY'); };
   async function run<T>(request: FastifyRequest, reply: FastifyReply, operation: (user: string, wallet: string) => Promise<T>, financial: boolean) {
     reply.header('cache-control', 'no-store');
@@ -522,6 +530,8 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
       const account = await adapters.authenticate(request);
       if (!account) return reply.code(401).send({code: 'ACCOUNT_REQUIRED'});
       if (request.routeOptions.url === WALLET_FUNDING_ROUTES.preview) spend('preview', account.userId);
+      if (request.routeOptions.url === WALLET_TRANSFER_ROUTES.preview) spend('sendPreview', account.userId);
+      if (request.routeOptions.url === WALLET_TRANSFER_ROUTES.execute) spend('sendExecute', account.userId);
       if (!financial) spend(request.routeOptions.url === WALLET_FUNDING_ROUTES.status ? 'status' : 'transferStatus', account.userId);
       // Money only moves after a fresh wallet check. Repeated status reads share a recent one.
       const identity = financial ? await adapters.identities.resolveFresh(account.identity) : await adapters.identities.resolve(account.identity);

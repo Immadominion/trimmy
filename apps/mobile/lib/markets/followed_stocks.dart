@@ -115,7 +115,7 @@ class HttpFollowedStocksClient {
     required http.Client client,
     required Uri baseUri,
     required String accountId,
-    required Future<PracticeAccessToken> Function() accessToken,
+    required Future<PracticeIdentityToken> Function() identityToken,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
   }) {
@@ -147,7 +147,7 @@ class HttpFollowedStocksClient {
       client,
       baseUri,
       normalized,
-      accessToken,
+      identityToken,
       timeout,
     );
   }
@@ -156,14 +156,14 @@ class HttpFollowedStocksClient {
     this._client,
     this._baseUri,
     this.accountId,
-    this._accessToken,
+    this._identityToken,
     this._timeout,
   );
 
   final String accountId;
   final http.Client _client;
   final Uri _baseUri;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   final Duration _timeout;
   bool _busy = false;
   bool _disposed = false;
@@ -295,9 +295,9 @@ class HttpFollowedStocksClient {
   }
 
   Future<String> _bearer() async {
-    final PracticeAccessToken token;
+    final PracticeIdentityToken token;
     try {
-      token = await _accessToken();
+      token = await _identityToken();
     } catch (_) {
       throw const FollowedStocksException(
         FollowedStocksFailure.unauthenticated,

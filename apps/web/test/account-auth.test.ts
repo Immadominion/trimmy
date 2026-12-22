@@ -13,7 +13,7 @@ const now = Date.parse('2026-09-14T12:00:00Z');
 function token(overrides: Record<string, unknown> = {}): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${encode({ alg: 'ES256', typ: 'JWT' })}.${encode({
-    sub: subject, aud: appId, iss: 'privy.io', sid: 'testSession',
+    sub: subject, aud: appId, iss: 'privy.io', linked_accounts: '[]',
     iat: now / 1000 - 5, exp: now / 1000 + 300, ...overrides,
   })}.c3ludGhldGlj`;
 }
@@ -78,8 +78,8 @@ test('malformed, expired or differently bound tokens are denied', async () => {
   reader.observe(subject);
   for (const invalid of [
     null, '', 'opaque', `${token()}\n`, token({ sub: otherSubject }), token({ aud: 'otherApp' }),
-    token({ iss: 'otherIssuer' }), token({ exp: now / 1000 }), token({ iat: now / 1000 + 1 }),
-    token({ sid: null }), token({ iat: null }), token({ exp: 1e30 }),
+    token({ iss: 'otherIssuer' }), token({ exp: now / 1000 }), token({ iat: now / 1000 + 301 }),
+    token({ linked_accounts: null }), token({ linked_accounts: undefined, sid: 'testSession' }), token({ iat: null }), token({ exp: 1e30 }),
   ]) assert.equal(await reader.read(subject, async () => invalid), null);
   assert.equal(await reader.read(subject, async () => { throw new Error('private SDK error'); }), null);
 });

@@ -20,7 +20,7 @@ export interface PrivySdkPort {
     authenticated: boolean;
     user: { id: string } | null;
     error: boolean;
-    getAccessToken(): Promise<string | null>;
+    getIdentityToken(): Promise<string | null>;
     logout(): Promise<void>;
   };
   useLogin(callbacks: {

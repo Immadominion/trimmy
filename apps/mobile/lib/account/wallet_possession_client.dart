@@ -29,7 +29,7 @@ final class HttpWalletPossessionClient implements WalletPossessionClient {
     required http.Client client,
     required Uri baseUri,
     required String accountId,
-    required Future<PracticeAccessToken> Function() accessToken,
+    required Future<PracticeIdentityToken> Function() identityToken,
     DateTime Function()? now,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
@@ -53,7 +53,7 @@ final class HttpWalletPossessionClient implements WalletPossessionClient {
       client,
       baseUri,
       normalized,
-      accessToken,
+      identityToken,
       now ?? DateTime.now,
       timeout,
     );
@@ -63,7 +63,7 @@ final class HttpWalletPossessionClient implements WalletPossessionClient {
     this._client,
     this._baseUri,
     this.accountId,
-    this._accessToken,
+    this._identityToken,
     this._now,
     this._timeout,
   );
@@ -72,7 +72,7 @@ final class HttpWalletPossessionClient implements WalletPossessionClient {
   final Uri _baseUri;
   @override
   final String accountId;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   final DateTime Function() _now;
   final Duration _timeout;
   _Operation? _active;
@@ -243,9 +243,9 @@ final class HttpWalletPossessionClient implements WalletPossessionClient {
     T Function(Object?) decode,
     void Function()? beforeSend,
   ) async {
-    PracticeAccessToken access;
+    PracticeIdentityToken access;
     try {
-      access = await _accessToken();
+      access = await _identityToken();
     } catch (error) {
       operation.check();
       if (error is PracticeSyncException &&

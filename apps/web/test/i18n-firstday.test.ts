@@ -73,7 +73,7 @@ async function signInHarness(initial: Partial<ProductAuth> = {}, props: {entryGa
   const sent: string[] = [];
   let auth: ProductAuth = {enabled: true, ready: true, busy: false, authenticated: false, phase: 'ready', subject: null,
     accountId: null, accountAccess: null, apiBase: '/api', email: null, errorCode: null, guestDisposition: null, lastSuccessfulMethod: null, logins: [],
-    async sendEmailCode(value) {sent.push(value);}, async verifyEmailCode() {}, async loginWithProvider() {}, async freshAccessToken() {return null;},
+    async sendEmailCode(value) {sent.push(value);}, async verifyEmailCode() {}, async loginWithProvider() {}, async freshIdentityToken() {return null;},
     async openExistingAccount() {}, async retry() {}, async logout() {return true;}, cancel() {}, ...initial};
   const render = async (update: Partial<ProductAuth> = {}) => {auth = {...auth, ...update}; await act(async () => {
     root.render(createElement(ProductAuthContext.Provider, {value: auth}, createElement(SignInScreen, {motion: false, hasDesk: true,

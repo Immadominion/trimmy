@@ -4,13 +4,13 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:trimmy/practice_sync/protocol.dart';
 
-class PracticeAccessToken {
-  const PracticeAccessToken({required this.accountId, required this.token});
+class PracticeIdentityToken {
+  const PracticeIdentityToken({required this.accountId, required this.token});
   final String accountId;
   final String token;
 
   @override
-  String toString() => 'PracticeAccessToken([redacted])';
+  String toString() => 'PracticeIdentityToken([redacted])';
 }
 
 /// No retries, token persistence or Client ownership. Each instance is bound to
@@ -20,7 +20,7 @@ class HttpPracticeTransport implements PracticeTransport {
     required http.Client client,
     required Uri baseUri,
     required String accountId,
-    required this._accessToken,
+    required this._identityToken,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
   }) : accountId = normalizePracticeUuid(accountId),
@@ -28,11 +28,11 @@ class HttpPracticeTransport implements PracticeTransport {
 
   @override
   final String accountId;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   final _PracticeHttp _http;
 
   Future<String> _boundToken() async {
-    final token = await _accessToken();
+    final token = await _identityToken();
     try {
       if (normalizePracticeUuid(token.accountId) != accountId) {
         throw const PracticeSyncException('PRACTICE_ACCOUNT_MISMATCH');
@@ -83,19 +83,19 @@ class HttpPracticeSessionClient {
   HttpPracticeSessionClient({
     required http.Client client,
     required Uri baseUri,
-    required this._accessToken,
+    required this._identityToken,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
   }) : _http = _PracticeHttp(client, baseUri, timeout, allowLoopbackForTests);
 
-  final Future<String> Function() _accessToken;
+  final Future<String> Function() _identityToken;
   final _PracticeHttp _http;
 
   Future<String> openSession() async {
     final response = await _http.request(
       'POST',
       '/v1/practice/session',
-      _accessToken,
+      _identityToken,
       body: const {},
     );
     if (response.status != 200) _failure(response);
@@ -142,7 +142,7 @@ class _PracticeHttp {
   Future<_JsonResponse> request(
     String method,
     String path,
-    Future<String> Function() accessToken, {
+    Future<String> Function() identityToken, {
     Map<String, Object?>? body,
   }) async {
     final aborted = Completer<void>();
@@ -152,7 +152,7 @@ class _PracticeHttp {
     Future<_JsonResponse> perform() async {
       String token;
       try {
-        token = await accessToken();
+        token = await identityToken();
       } catch (error) {
         if (error is PracticeSyncException &&
             error.code == 'PRACTICE_ACCOUNT_MISMATCH') {

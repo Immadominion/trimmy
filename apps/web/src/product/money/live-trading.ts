@@ -51,6 +51,17 @@ function optionalText(value: unknown, max: number): string | null {
   return typeof value === 'string' && value.trim() && value.length <= max && !CONTROL.test(value) ? value.trim() : null;
 }
 
+/** The issuers' own sites. The API sends each issuer's terms link, and only a link to one of these is
+ *  shown, so a tampered reply cannot send anyone to a copycat page. A new issuer's site is added here
+ *  and in the phone app. */
+const ISSUER_SITES = ['backed.fi', 'backpack.exchange', 'ondo.finance', 'prestocks.com', 'tessera.pe'];
+export function isIssuerSite(link: string): boolean {
+  let url: URL;
+  try {url = new URL(link);} catch {return false;}
+  return url.protocol === 'https:' && !url.username && !url.password &&
+    ISSUER_SITES.some(site => url.hostname === site || url.hostname.endsWith(`.${site}`));
+}
+
 export interface IssuerAttestation {readonly version: string; readonly text: string}
 export interface TradingIssuer {
   readonly issuerId: string; readonly name: string; readonly legalName: string; readonly productType: string;

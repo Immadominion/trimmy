@@ -12,7 +12,7 @@ import {LiveOrderSession} from '../../src/product/money/order-session.js';
 import {PendingOrderStore, type MoneyStorage} from '../../src/product/money/stores.js';
 import type {EmbeddedSolanaSnapshot} from '../../src/product/money/wallet-sdk-loader.js';
 import {parseTradingCapabilities} from '../../src/product/money/live-trading.js';
-import {ACCOUNT_ID, SUBJECT, contextJson, holdingsJson, message, orderJson, signer, signSlot, unsigned, type Signer} from './money-fixtures.js';
+import {ACCOUNT_ID, SUBJECT, contextJson, holdingsJson, orderJson, signer, signSlot, tradeMessage, unsigned, type Signer} from './money-fixtures.js';
 
 type Verify = (order: {wallet: string; unsignedTransaction: string}, signed: string) => string;
 let verifier: Verify | null = null;
@@ -66,7 +66,8 @@ export async function moneyHarness(options: {route?: 'aggregator' | 'rfq'; usdc?
       const body = call.body!;
       const n = server.nextId++;
       const rfq = server.route === 'rfq';
-      const bytes = rfq ? unsigned(message([maker.address, user.address], {version: 0}), 2) : unsigned(message([user.address], {version: 0}), 1);
+      const bytes = unsigned(await tradeMessage({wallet: user.address, ...(rfq ? {maker: maker.address} : {}), side: body['side'] as 'buy' | 'sell',
+        mint: body['variantMint'] as string, amountRaw: body['amountRaw'] as string}), rfq ? 2 : 1);
       const json = orderJson({id: id(n), wallet: user.address, route: server.route, side: body['side'] as 'buy' | 'sell',
         mint: body['variantMint'] as string, amountRaw: body['amountRaw'] as string, expiresAt: new Date(Date.now() + server.expiresInMs).toISOString(),
         ...(rfq ? {reviewFlags: ['rfq_market_maker_fill', 'rfq_maker_delivers_at_fill'], terms: {settlement: 'maker_delivers_at_fill'}} : {})});
@@ -112,7 +113,7 @@ export async function moneyHarness(options: {route?: 'aggregator' | 'rfq'; usdc?
       return signSlot(bytes, parseTransaction(bytes).signers.indexOf(address), user);
     }});
   const bearer = async () => identity.signal.aborted ? null : 'aaa.bbb.ccc';
-  const access = {subject: SUBJECT, accountId: ACCOUNT_ID, signal: identity.signal, freshAccessToken: bearer};
+  const access = {subject: SUBJECT, accountId: ACCOUNT_ID, signal: identity.signal, freshIdentityToken: bearer};
   const wallet = new MoneyWallet({access, embedded, client: new AccountWalletClient({baseUrl: '/api', accountId: ACCOUNT_ID, bearer, fetch})});
   const client = new LiveOrderClient({baseUrl: '/api', bearer, fetch, signal: identity.signal});
   const storage = options.storage ?? new MemoryStorage();

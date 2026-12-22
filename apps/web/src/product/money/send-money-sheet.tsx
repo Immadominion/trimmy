@@ -92,6 +92,8 @@ export function SendMoneySheet({onClose, nameFor}: {onClose(): void; nameFor?: (
   useEffect(() => {void refreshRef.current();}, []);
 
   const transfersRef=useRef(money.transfers);transfersRef.current=money.transfers;
+  /** The review this sheet asked for, from what was typed here. Nothing else can be confirmed. */
+  const asked = useRef<TransferReview | null>(null);
   async function recover() {
     setBusy(true);setMessage(null);setRecoveryFailed(false);
     try {
@@ -99,9 +101,13 @@ export function SendMoneySheet({onClose, nameFor}: {onClose(): void; nameFor?: (
       if(!active.current)return;
       if(saved) {
         if (holdings?.walletAddress && saved.review.from !== holdings.walletAddress) throw new TransferError('WALLET_CHANGED');
-        setReview(saved.review);setSignature(saved.signature);
-        if(saved.status==='reviewed')setStage('review');
-        else {setStatus(saved.status);setStage(saved.status==='pending'?'sending':'done');}
+        if(saved.status==='reviewed') {
+          // Never sent, so nothing is in flight. Only the send typed in this sheet returns to
+          // its review; any other one is not offered for a signature: it is typed again.
+          const own = asked.current;
+          if(own!==null && own.id===saved.review.id && own.unsignedTransaction===saved.review.unsignedTransaction) {setReview(own);setStage('review');}
+          else {setReview(null);setStage('details');}
+        } else {setReview(saved.review);setSignature(saved.signature);setStatus(saved.status);setStage(saved.status==='pending'?'sending':'done');}
       }
       setBusy(false);
     }catch {if(active.current){setMessage({key: 'money.send.recoveryFailed'});setBusy(false);setRecoveryFailed(true);}}
@@ -149,7 +155,7 @@ export function SendMoneySheet({onClose, nameFor}: {onClose(): void; nameFor?: (
       if (next.assetId !== asset.id || next.destination !== destination || next.amountRaw !== raw || next.decimals !== asset.decimals || next.from !== holdings?.walletAddress) {
         throw new TransferError('TRANSFER_UNAVAILABLE');
       }
-      if (active.current) {setReview(next); setStage('review');}
+      if (active.current) {asked.current = next; setReview(next); setStage('review');}
     } catch (error) {
       if (active.current && error instanceof TransferError && error.code === 'TRANSFER_PENDING') await recover();
       else if (active.current) setMessage(error instanceof TransferError ? error.copy : transferCopy(''));
@@ -168,7 +174,7 @@ export function SendMoneySheet({onClose, nameFor}: {onClose(): void; nameFor?: (
       const code = error instanceof TransferError ? error.code : error instanceof Error && 'code' in error ? String(error.code) : '';
       if(!['INVALID_TRANSACTION','SIGNATURE_MISMATCH','SIGNING_CANCELLED','SIGNING_TIMEOUT','TRANSFER_STORAGE','ACCOUNT_REQUIRED','WALLET_CHANGED','WALLET_BUSY'].includes(code)) {await recover();return;}
       setMessage(transferCopy(code));
-      if (['REVIEW_EXPIRED', 'INVALID_REVIEW', 'INVALID_SIGNATURE', 'QUOTE_EXPIRED'].includes(code)) {setReview(null); setStage('details');}
+      if (['REVIEW_EXPIRED', 'INVALID_REVIEW', 'INVALID_SIGNATURE', 'QUOTE_EXPIRED'].includes(code)) {asked.current = null; setReview(null); setStage('details');}
     } finally {if (active.current) setBusy(false);}
   }
 
@@ -209,7 +215,7 @@ export function SendMoneySheet({onClose, nameFor}: {onClose(): void; nameFor?: (
           <code className="send-destination" data-testid="send-review-destination">{review.destination}</code>
           <p className="fund-note">{tr('money.send.checkAddress')}</p>
           <button className="primary" data-testid="send-confirm" disabled={busy || recoveryFailed} onClick={() => void send()}>{busy ? tr('money.send.sending') : tr('money.send.sendNow')}</button>
-          <button className="text-button" disabled={busy} onClick={() => {setReview(null); setStage('details');}}>{tr('money.send.edit')}</button>
+          <button className="text-button" disabled={busy} onClick={() => {asked.current = null; setReview(null); setStage('details');}}>{tr('money.send.edit')}</button>
         </div>
       : <div className="fund-state" role="status">
           <h3 data-testid="send-result">{stage === 'sending' ? tr('money.send.status.sending') : status === 'confirmed' ? tr('money.send.status.sent') : status === 'failed' ? tr('money.send.status.failed') : status==='expired'?tr('money.send.status.expired'):tr('money.send.status.pending')}</h3>

@@ -610,8 +610,8 @@ class _Account extends ChangeNotifier implements AccountController {
   @override
   bool get canSetUpWallet => true;
   @override
-  Future<PracticeAccessToken> freshAccessToken() async =>
-      PracticeAccessToken(accountId: fixtures.account, token: 'l10n-token');
+  Future<PracticeIdentityToken> freshIdentityToken() async =>
+      PracticeIdentityToken(accountId: fixtures.account, token: 'l10n-token');
   @override
   Future<void> refreshPortfolio() async {
     await portfolio.refresh();

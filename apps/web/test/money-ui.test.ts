@@ -47,6 +47,21 @@ test('Add money offers crypto deposit as Recommended, card as Coming soon, and c
   } finally {await page.close();}
 });
 
+test('Add money never shows an address this device’s own wallet does not have', async () => {
+  const page = await moneyPage();
+  // The API names one wallet; Privy, on this device, holds another for the same person.
+  page.privy.wallets = [page.maker.address];
+  function Open() {const money = useMoney(); useEffect(() => {money.openFundWallet();}, []); return null;}
+  try {
+    await page.render(createElement(Open));
+    await page.waitFor(() => page.dom.window.document.querySelector('[data-testid="fund-wallet-unavailable"]') !== null, 'refusal');
+    assert.match(page.text(), /We couldn’t confirm your wallet\./);
+    assert.equal(page.dom.window.document.querySelector('.money-qr'), null);
+    assert.equal(page.button('Copy address'), undefined);
+    assert.equal(page.text().includes(page.user.address.slice(0, 4)), false, 'the unconfirmed address is nowhere on screen');
+  } finally {await page.close();}
+});
+
 test('a guest asking to add money is sent to sign in, remembering the Real choice', async () => {
   const page = await moneyPage({signedIn: false});
   try {

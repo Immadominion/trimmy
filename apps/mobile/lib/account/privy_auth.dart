@@ -6,6 +6,7 @@ import 'package:privy_flutter/privy_flutter.dart' as privy;
 
 import 'auth.dart';
 import 'config.dart';
+import 'identity_token.dart';
 import 'wallet_possession_models.dart';
 import 'wallet_possession_signer.dart';
 import 'wallet_setup.dart';
@@ -60,7 +61,7 @@ abstract interface class PrivySdkFacade {
     required String code,
   });
   Future<void> logout();
-  Future<String?> accessToken(String expectedSubject);
+  Future<String?> identityToken(String expectedSubject);
 }
 
 /// Optional capability: existing authentication-only facades need no wallet API.
@@ -80,12 +81,15 @@ class NativePrivySdkFacade
         PrivySdkFacade,
         PrivyWalletSigningFacade,
         PrivyWalletSetupFacade,
+        DeviceWallets,
         OnrampWalletSigner,
         WalletTradeSigner {
   NativePrivySdkFacade(this._config, {DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now,
+      _identityTokens = IdentityTokenSource(now: now);
   final PracticeAccountConfig _config;
   final DateTime Function() _now;
+  final IdentityTokenSource _identityTokens;
   bool _walletSigningPending = false;
   // A single instance, initialized lazily on native use. The SDK has no public
   // dispose method; app composition must retain this one adapter for its life.
@@ -153,23 +157,50 @@ class NativePrivySdkFacade
     privy.Failure<privy.PrivyUser>() => const PrivySdkLogin.failed(),
   };
 
+  /// The access token this reads keeps the native session alive and is dropped
+  /// here: it can sign from the user's wallet, so it never leaves the SDK's own
+  /// requests to Privy. Only the identity token is returned.
   @override
-  Future<String?> accessToken(String expectedSubject) async {
-    final before = await _privy.getAuthState();
-    if (before is! privy.Authenticated || before.user.id != expectedSubject) {
+  Future<String?> identityToken(String expectedSubject) async {
+    final user = await _signedIn(expectedSubject);
+    if (user == null || await user.getAccessToken() is! privy.Success<String>) {
       return null;
     }
-    // The native implementation refreshes the current session as needed. Its
-    // method channel is global, so a captured PrivyUser alone is insufficient.
-    final result = await before.user.getAccessToken();
-    final after = await _privy.getAuthState();
-    if (after is! privy.Authenticated || after.user.id != expectedSubject) {
-      return null;
+    // The native method channel is global, so a captured PrivyUser alone is
+    // insufficient: the token is read from the state after the call.
+    final token = await _identityTokens.read(
+      subject: expectedSubject,
+      held: (await _signedIn(expectedSubject))?.identityToken,
+      refresh: () async {
+        final refreshed = await user.refresh();
+        return refreshed is privy.Success<void>
+            ? (await _signedIn(expectedSubject))?.identityToken
+            : null;
+      },
+    );
+    return await _signedIn(expectedSubject) == null ? null : token;
+  }
+
+  Future<privy.PrivyUser?> _signedIn(String subject) async {
+    final state = await _privy.getAuthState();
+    return state is privy.Authenticated && state.user.id == subject
+        ? state.user
+        : null;
+  }
+
+  @override
+  Future<List<String>> solanaWallets({
+    required String expectedSubject,
+    bool refresh = false,
+  }) async {
+    var user = _setupUser(await _privy.getAuthState(), expectedSubject);
+    if (refresh) {
+      if (await user.refresh() is! privy.Success<void>) {
+        throw const WalletSetupException(WalletSetupFailure.unavailable);
+      }
+      user = _setupUser(await _privy.getAuthState(), expectedSubject);
     }
-    return switch (result) {
-      privy.Success<String>(:final value) => value,
-      privy.Failure<String>() => null,
-    };
+    return [for (final wallet in user.embeddedSolanaWallets) wallet.address];
   }
 
   @override
@@ -427,6 +458,7 @@ class PrivyPracticeAuth
         PracticeAuth,
         WalletPossessionSigner,
         WalletSetup,
+        DeviceWallets,
         OnrampWalletSigner,
         WalletTradeSigner {
   PrivyPracticeAuth({
@@ -701,7 +733,7 @@ class PrivyPracticeAuth
   }
 
   @override
-  Future<String?> accessToken({required String expectedSubject}) async {
+  Future<String?> identityToken({required String expectedSubject}) async {
     final generation = _generation;
     if (!_validSubject(expectedSubject) ||
         !_bound(generation, expectedSubject)) {
@@ -715,7 +747,7 @@ class PrivyPracticeAuth
         _diag('token skipped: native state changed');
         return null;
       }
-      final token = await _sdk.accessToken(expectedSubject);
+      final token = await _sdk.identityToken(expectedSubject);
       if (!_bound(generation, expectedSubject)) return null;
       if (token == null) {
         _diag('token unavailable from sdk');
@@ -771,6 +803,28 @@ class PrivyPracticeAuth
     } finally {
       _walletSigningPending = false;
     }
+  }
+
+  @override
+  Future<List<String>> solanaWallets({
+    required String expectedSubject,
+    bool refresh = false,
+  }) async {
+    final generation = _generation, sdk = _sdk;
+    if (sdk is! DeviceWallets) {
+      throw const WalletSetupException(WalletSetupFailure.unavailable);
+    }
+    if (!_bound(generation, expectedSubject)) {
+      throw const WalletSetupException(WalletSetupFailure.accountChanged);
+    }
+    final wallets = await (sdk as DeviceWallets).solanaWallets(
+      expectedSubject: expectedSubject,
+      refresh: refresh,
+    );
+    if (!_bound(generation, expectedSubject)) {
+      throw const WalletSetupException(WalletSetupFailure.accountChanged);
+    }
+    return wallets;
   }
 
   @override
@@ -896,9 +950,9 @@ class PrivyPracticeAuth
   }
 
   /// Defensive local binding only, NOT authentication. The API verifies JWT
-  /// cryptography. A captured PrivyUser.getAccessToken uses a global native
-  /// channel and can otherwise return the next user's token during a switch.
-  /// Returns a secret-free reason when the token cannot bind, else null.
+  /// cryptography. The native channel is global and can otherwise return the
+  /// next user's token during a switch. An access token is refused here too: it
+  /// can sign from the user's wallet, so it is never sent. Returns a secret-free reason when the token cannot bind, else null.
   String? _tokenRejection(String token, String subject) {
     if (token.length > 8185) return 'length';
     final compact = RegExp(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+');
@@ -918,18 +972,14 @@ class PrivyPracticeAuth
       if (claims['sub'] != subject) return 'subject';
       if (claims['aud'] != appId) return 'audience';
       if (claims['iss'] != 'privy.io') return 'issuer';
+      if (claims['linked_accounts'] is! String) return 'not an identity token';
       final now = _now().millisecondsSinceEpoch ~/ 1000;
       final skew = clockSkewTolerance.inSeconds;
       final exp = claims['exp'];
       final iat = claims['iat'];
-      final sid = claims['sid'];
       if (exp is! int || iat is! int || iat <= 0 || exp <= iat) return 'times';
       if (iat > now + skew) return 'issued in the future';
       if (exp <= now - skew) return 'expired';
-      if (sid is! String ||
-          RegExp(r'^[A-Za-z0-9_-]{1,256}$').stringMatch(sid) != sid) {
-        return 'session id';
-      }
       return null;
     } catch (_) {
       return 'unreadable';

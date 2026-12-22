@@ -21,7 +21,7 @@ class HttpInvitationsClient {
     required http.Client client,
     required Uri baseUri,
     required String accountId,
-    required Future<PracticeAccessToken> Function() accessToken,
+    required Future<PracticeIdentityToken> Function() identityToken,
     Duration timeout = const Duration(seconds: 10),
     bool allowLoopbackForTests = false,
   }) {
@@ -49,7 +49,7 @@ class HttpInvitationsClient {
       client,
       baseUri,
       normalized,
-      accessToken,
+      identityToken,
       timeout,
     );
   }
@@ -58,14 +58,14 @@ class HttpInvitationsClient {
     this._client,
     this._baseUri,
     this.accountId,
-    this._accessToken,
+    this._identityToken,
     this._timeout,
   );
 
   final String accountId;
   final http.Client _client;
   final Uri _baseUri;
-  final Future<PracticeAccessToken> Function() _accessToken;
+  final Future<PracticeIdentityToken> Function() _identityToken;
   final Duration _timeout;
   bool _busy = false;
   bool _disposed = false;
@@ -355,9 +355,9 @@ class HttpInvitationsClient {
   }
 
   Future<String> _bearer() async {
-    PracticeAccessToken access;
+    PracticeIdentityToken access;
     try {
-      access = await _accessToken();
+      access = await _identityToken();
     } catch (error) {
       if (error is PracticeSyncException &&
           error.code == 'PRACTICE_ACCOUNT_MISMATCH') {

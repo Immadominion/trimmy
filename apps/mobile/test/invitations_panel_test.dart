@@ -79,8 +79,8 @@ _mount(
       client: transport,
       baseUri: _base,
       accountId: _account,
-      accessToken: () async =>
-          const PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+      identityToken: () async =>
+          const PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
     ),
     mutationId: () => _mutation,
   );

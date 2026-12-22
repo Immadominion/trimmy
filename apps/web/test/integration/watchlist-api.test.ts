@@ -19,7 +19,7 @@ test('web client recovers an uncertain write through real HTTP, verified identit
   const appId = 'trimmy-web-client-test';
   function token(subject: string): string {
     const now = Math.floor(Date.now() / 1000);
-    const unsigned = [{alg: 'ES256', typ: 'JWT'}, {iss: 'privy.io', aud: appId, sub: subject, iat: now, exp: now + 600, sid: 'local-test'}]
+    const unsigned = [{alg: 'ES256', typ: 'JWT'}, {iss: 'privy.io', aud: appId, sub: subject, iat: now, exp: now + 600, linked_accounts: '[]'}]
       .map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
     return `${unsigned}.${sign('sha256', Buffer.from(unsigned), {key: privateKey, dsaEncoding: 'ieee-p1363'}).toString('base64url')}`;
   }

@@ -37,7 +37,7 @@ interface Call {path: string; method: string; body: Record<string, unknown> | nu
 function setup(reply: (call: Call) => Response | Promise<Response>, timeoutMs = 1000) {
   const storage = new Store(), calls: Call[] = [], controller = new AbortController(); let tokens = 0;
   const account: PracticeAccountAccess = {subject: 'did:privy:workdayAccount', accountId: ACCOUNT, signal: controller.signal,
-    freshAccessToken: async () => `fresh.proof.${++tokens}`};
+    freshIdentityToken: async () => `fresh.proof.${++tokens}`};
   const client = new PracticeClient({baseUrl: '/api', timeoutMs, fetch: async (input, init = {}) => {
     const call = {path: String(input).slice(4), method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : null, headers: new Headers(init.headers)};
     calls.push(call); if (call.path === '/v1/guest/session') return json({schemaVersion: 1, requestId: call.body?.['requestId'], ...guest}, 201);

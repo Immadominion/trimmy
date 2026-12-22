@@ -1,5 +1,6 @@
 /** Test-only builders for own-money contracts: real Solana wire bytes, holdings v2 and live orders. */
 import {webcrypto} from 'node:crypto';
+import {address, getAddressEncoder, getProgramDerivedAddress} from '@solana/addresses';
 import {base58Encode, base58Decode, bytesToBase64} from '../../src/product/money/solana-wire.js';
 import {USDC_MINT} from '../../src/product/money/amounts.js';
 
@@ -32,6 +33,50 @@ export function message(signers: readonly string[], options: {version?: 'legacy'
     ...base58Decode(GENESIS, 32), ...compact(1), ...instruction, ...(options.version === 0 ? compact(0) : [])];
   return new Uint8Array(bytes);
 }
+
+async function tokenAccount(owner: string, mint: string, program: string): Promise<string> {
+  const encode = getAddressEncoder();
+  return (await getProgramDerivedAddress({programAddress: address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+    seeds: [encode.encode(address(owner)), encode.encode(address(program)), encode.encode(address(mint))]}))[0];
+}
+const little = (value: bigint | number, size: number): number[] =>
+  Array.from({length: size}, (_, index) => Number((BigInt(value) >> BigInt(8 * index)) & 0xffn));
+
+/**
+ * A whole buy or sell in the shape Jupiter really returns: one route the wallet signs
+ * alone, or one market maker fill where the maker pays the fee and signs later. The
+ * wallet's own token accounts are derived, as they are on chain.
+ */
+export async function tradeMessage(options: {wallet: string; maker?: string; side?: 'buy' | 'sell'; mint?: string; amountRaw?: string;
+  outputRaw?: string}): Promise<Uint8Array> {
+  const {wallet, maker} = options, buying = (options.side ?? 'buy') === 'buy', mint = options.mint ?? AAPLX;
+  const amount = BigInt(options.amountRaw ?? '5000000'), output = BigInt(options.outputRaw ?? (buying ? '1960000' : '4900000'));
+  const token = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', engine = '61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH';
+  const compute = 'ComputeBudget111111111111111111111111111111', pool = 'SysvarC1ock11111111111111111111111111111111';
+  const fee = 'SysvarRent111111111111111111111111111111111', table = 'SysvarS1otHashes111111111111111111111111111';
+  const usdc = await tokenAccount(wallet, USDC_MINT, token);
+  const stock = await tokenAccount(wallet, mint, 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
+  const [source, destination] = buying ? [usdc, stock] : [stock, usdc];
+  const signers = maker ? [maker, wallet] : [wallet];
+  const program = maker ? engine : JUPITER, readonly = [compute, program, token];
+  const keys = [...signers, source, destination, pool, fee, ...readonly];
+  const at = (key: string) => keys.indexOf(key), loaded = (index: number) => keys.length + index;
+  const trade = maker
+    ? {accounts: [at(wallet), at(maker), at(source), at(pool), at(destination), at(fee), loaded(0), at(token), loaded(1), loaded(2), loaded(3)],
+      data: [0xa8, 0x60, 0xb7, 0xa3, 0x5c, 0x0a, 0x28, 0xa0, ...little(amount, 8), ...little(output, 8),
+        ...little(Math.floor(Date.now() / 1000) + 60, 8), ...little(0, 2), buying ? 0 : 2, ...little(0, 2)]}
+    : {accounts: [at(wallet), at(source), at(destination), loaded(0), loaded(1), loaded(2), loaded(3), at(program), loaded(1), at(program), at(fee), at(pool)],
+      data: [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14, ...little(amount, 8), ...little(output, 8), ...little(50, 2), ...little(20, 2),
+        ...little(0, 2), ...little(1, 4), 0, 16, 39, 0, 1]};
+  const instructions = [{program: compute, accounts: [] as number[], data: [2, ...little(120_000, 4)]}, {program, ...trade}];
+  return new Uint8Array([0x80, signers.length, 0, readonly.length, ...compact(keys.length), ...keys.flatMap(key => [...base58Decode(key, 32)]),
+    ...base58Decode(GENESIS, 32), ...compact(instructions.length),
+    ...instructions.flatMap(ix => [at(ix.program), ...compact(ix.accounts.length), ...ix.accounts, ...compact(ix.data.length), ...ix.data]),
+    ...compact(1), ...base58Decode(table, 32), ...compact(1), 0, ...compact(3), 1, 2, 3]);
+}
+/** What the person entered for `tradeMessage`'s defaults, and the least `orderJson` shows them. */
+export const tradeEntry = (side: 'buy' | 'sell' = 'buy', mint = AAPLX) => ({side, inputMint: side === 'buy' ? USDC_MINT : mint,
+  outputMint: side === 'buy' ? mint : USDC_MINT, inputAmountRaw: '5000000', minimumOutputAmountRaw: side === 'buy' ? '1950000' : '4850000'});
 export function unsigned(messageBytes: Uint8Array, signatureCount: number): Uint8Array {
   return new Uint8Array([...compact(signatureCount), ...new Uint8Array(64 * signatureCount), ...messageBytes]);
 }

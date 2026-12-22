@@ -106,7 +106,7 @@ export function useAccountPortfolio(auth: PracticeAccountAuth,
           if (!current() || expectedSubject !== binding.subject || !active.ready || !active.authenticated ||
               active.errorCode !== null || active.subject !== binding.subject ||
               active.apiOrigin !== binding.apiOrigin) return null;
-          return active.freshAccessToken(expectedSubject);
+          return active.freshIdentityToken(expectedSubject);
         },
       });
       store = new AccountPortfolioStore({client});

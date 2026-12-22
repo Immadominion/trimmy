@@ -9,6 +9,11 @@ import {
 import type { PracticeIdentity } from '../src/practice-identity.js';
 import { PrivyPracticeIdentityVerifier } from '../src/privy-practice-auth.js';
 import { PostgresPracticeAccounts } from '../src/postgres-practice-accounts.js';
+import { buildApp } from '../src/app.js';
+import { ACCOUNT_CONTEXT_ROUTE } from '../src/account-context-route.js';
+import { createPracticeAccountContextAuthenticator } from '../src/practice-session-routes.js';
+import { PrivyLinkedIdentityError } from '../src/privy-linked-identities.js';
+import { tokenFirstLinkedIdentities, verifiedLinksOf } from '../src/privy-verified-links.js';
 
 // Synthetic keys only: actual SDK cryptographic verification, no Privy calls.
 const keys = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
@@ -183,5 +188,120 @@ describe('PostgreSQL practice account port', () => {
     assert.equal(connection.releases.length, 1);
     assert.ok(connection.releases[0] instanceof Error);
     assert.equal(connection.releases[0]!.message, 'Practice identity transaction cleanup failed.');
+  });
+});
+
+
+describe('Privy identity-token verification', () => {
+  // An identity token states who the user is and which accounts are linked. Unlike an
+  // access token it cannot be exchanged for a key that signs from the user's wallets,
+  // so it is the only token a client should send to this server.
+  const walletAddress = 'FVen3X669xLzsi6N2V91DoiyzHzg1uAgqiT8jZ9nS96Z';
+  const linked = [
+    {type: 'email', address: 'someone@example.invalid', lv: 1_757_845_100},
+    {type: 'wallet', address: walletAddress, chain_type: 'solana', wallet_client_type: 'privy', id: 'wallet-id-01', lv: 1_757_845_201},
+    {type: 'twitter_oauth', subject: '18446744073709551615', username: 'TrimmyHQ', name: 'Trimmy', pfp: 'default_profile.png', lv: 1_757_845_200},
+  ];
+  function identityClaims(accounts: unknown = linked): Record<string, unknown> {
+    const now = Math.floor(Date.now() / 1000);
+    return {iss: 'privy.io', aud: appId, sub: subject, iat: now - 10, exp: now + 300, cr: '1757845000',
+      linked_accounts: JSON.stringify(accounts)};
+  }
+
+  it('signs a user in and carries the wallet the token itself states', async () => {
+    const result = await verifier.verify(jwt(identityClaims()));
+    assert.deepEqual(result, identity);
+    assert.deepEqual(verifiedLinksOf(result), {provider: 'privy', subject,
+      twitter: {status: 'verified', subject: '18446744073709551615', usernameSnapshot: 'trimmyhq', verifiedAtUnixSeconds: 1_757_845_200},
+      embeddedSolanaWallet: {status: 'candidate', address: walletAddress, walletId: 'wallet-id-01', verifiedAtUnixSeconds: 1_757_845_201}});
+    // No wallet yet, or two of them, stay explicit states and never a guess.
+    assert.equal(verifiedLinksOf(await verifier.verify(jwt(identityClaims([]))))?.embeddedSolanaWallet.status, 'missing');
+    assert.equal(verifiedLinksOf(await verifier.verify(jwt(identityClaims([linked[1], {...linked[1]!, id: 'wallet-id-02'}]))))
+      ?.embeddedSolanaWallet.status, 'ambiguous');
+    // A wallet the user merely connected is not the embedded wallet.
+    assert.equal(verifiedLinksOf(await verifier.verify(jwt(identityClaims([{type: 'wallet', address: walletAddress,
+      chain_type: 'solana', wallet_client_type: 'phantom', lv: 1_757_845_201}]))))?.embeddedSolanaWallet.status, 'missing');
+    // An access token carries no linked accounts.
+    assert.equal(verifiedLinksOf(await verifier.verify(jwt(claims()))), undefined);
+  });
+
+  it('rejects forged, foreign, stale, guest and malformed identity tokens', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const segments = jwt(identityClaims()).split('.');
+    segments[2] = `${segments[2]![0] === 'A' ? 'B' : 'A'}${segments[2]!.slice(1)}`;
+    assert.equal(await verifier.verify(segments.join('.')), null);
+    for (const change of [{iss: 'attacker.invalid'}, {aud: 'different-privy-app'}, {aud: [appId, 'other']}, {exp: now - 1},
+      {iat: now + 600}, {sub: 'not-a-privy-did'}, {guest: 't'}, {linked_accounts: 'not json'}, {linked_accounts: '{}'},
+      {linked_accounts: linked}]) {
+      assert.equal(await verifier.verify(jwt({...identityClaims(), ...change})), null, JSON.stringify(change));
+    }
+    for (const header of [{alg: 'HS256', typ: 'JWT'}, {alg: 'none', typ: 'JWT'}, {alg: 'ES256', typ: 'at+jwt'}]) {
+      assert.equal(await verifier.verify(jwt(identityClaims(), header)), null);
+    }
+  });
+
+  it('can refuse access tokens altogether, and still accepts identity tokens', async () => {
+    const strict = new PrivyPracticeIdentityVerifier({appId, verificationKey, acceptAccessTokens: false});
+    assert.equal(await strict.verify(jwt(claims())), null);
+    assert.deepEqual(await strict.verify(jwt(identityClaims())), identity);
+    assert.deepEqual(await verifier.verify(jwt(claims())), identity);
+    assert.throws(() => new PrivyPracticeIdentityVerifier({appId, verificationKey, acceptAccessTokens: 'no' as unknown as boolean}),
+      errorCode('PRACTICE_IDENTITY_CONFIGURATION_INVALID'));
+  });
+
+  it('answers a request from its own identity token, with no provider lookup and no secret', async () => {
+    const userId = '10000000-0000-4000-a000-000000000001';
+    let lookups = 0;
+    const lookup = {resolve: async () => { lookups++; throw new PrivyLinkedIdentityError('PRIVY_USER_UNAVAILABLE'); },
+      resolveFresh: async () => { lookups++; throw new PrivyLinkedIdentityError('PRIVY_USER_UNAVAILABLE'); }};
+    const authenticate = createPracticeAccountContextAuthenticator({verifier,
+      accounts: {find: async found => { assert.deepEqual(found, identity); return {userId}; }, provision: async () => assert.fail('never provisions')}});
+    for (const linkedIdentities of [tokenFirstLinkedIdentities(), tokenFirstLinkedIdentities(lookup)]) {
+      const app = buildApp({logger: false, accountContext: {authenticate, linkedIdentities}});
+      try {
+        const response = await app.inject({url: ACCOUNT_CONTEXT_ROUTE, headers: {authorization: `Bearer ${jwt(identityClaims())}`}});
+        assert.equal(response.statusCode, 200, response.body);
+        assert.deepEqual(response.json().embeddedSolanaWallet, {status: 'candidate', address: walletAddress, verifiedAtUnixSeconds: 1_757_845_201});
+        assert.ok(!response.body.includes('someone@example.invalid'));
+      } finally { await app.close(); }
+    }
+    assert.equal(lookups, 0);
+    // A request that still sends an access token needs the lookup; without one it gets no wallet.
+    const app = buildApp({logger: false, accountContext: {authenticate, linkedIdentities: tokenFirstLinkedIdentities()}});
+    try {
+      const response = await app.inject({url: ACCOUNT_CONTEXT_ROUTE, headers: {authorization: `Bearer ${jwt(claims())}`}});
+      assert.notEqual(response.statusCode, 200);
+      assert.ok(!response.body.includes(walletAddress));
+    } finally { await app.close(); }
+    // Links never cross to another identity object or another subject.
+    await assert.rejects(tokenFirstLinkedIdentities().resolve({...identity}), {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+  });
+
+  it('asks the provider when a read must be fresh, and without one trusts only a token issued moments ago', async () => {
+    const verifiedIdentity = (await verifier.verify(jwt(identityClaims())))!;
+    const live = {provider: 'privy' as const, subject, twitter: {status: 'missing' as const}, embeddedSolanaWallet: {status: 'missing' as const}};
+    let fresh = 0, ordinary = 0;
+    const lookup = {resolve: async () => { ordinary++; return live; }, resolveFresh: async () => { fresh++; return live; }};
+    const both = tokenFirstLinkedIdentities(lookup);
+    // An ordinary read takes the token's word; a fresh read asks, even though the token has links.
+    assert.equal((await both.resolve(verifiedIdentity)).embeddedSolanaWallet.status, 'candidate');
+    assert.equal((await both.resolveFresh(verifiedIdentity)).embeddedSolanaWallet.status, 'missing');
+    assert.deepEqual([ordinary, fresh], [0, 1]);
+    // No lookup configured: the token itself must be fresh.
+    const seconds = Math.floor(Date.now() / 1000);
+    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 100) * 1000).resolveFresh(verifiedIdentity))
+      .embeddedSolanaWallet.status, 'candidate');
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds + 300) * 1000).resolveFresh(verifiedIdentity),
+      {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 300) * 1000).resolve(verifiedIdentity))
+      .embeddedSolanaWallet.status, 'candidate');
+    // An ordinary read trusts a token for ten minutes, then checks again; with nothing to check against, it stops.
+    const later = () => (seconds + 700) * 1000;
+    assert.equal((await tokenFirstLinkedIdentities(lookup, later).resolve(verifiedIdentity)).embeddedSolanaWallet.status, 'missing');
+    assert.deepEqual([ordinary, fresh], [1, 1]);
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, later).resolve(verifiedIdentity), {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+    // A token dated in the future is never trusted.
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds - 3_600) * 1000).resolve(verifiedIdentity),
+      {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
   });
 });

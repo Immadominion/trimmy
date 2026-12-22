@@ -769,7 +769,7 @@ class _Auth implements PracticeAuth {
   }
 
   @override
-  Future<String?> accessToken({required String expectedSubject}) async =>
+  Future<String?> identityToken({required String expectedSubject}) async =>
       state.subject == expectedSubject ? 'test-token' : null;
   @override
   Future<void> signOut() async {

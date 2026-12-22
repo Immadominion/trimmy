@@ -145,6 +145,16 @@ final class AccountContextSnapshot {
   final AccountXIdentity xIdentity;
   final EmbeddedSolanaWallet embeddedSolanaWallet;
 
+  /// This context without its wallet: the API named an address that this
+  /// device's own wallet does not have, so it is never shown, funded or read.
+  AccountContextSnapshot withUnconfirmedWallet() => AccountContextSnapshot._(
+    userId: userId,
+    xIdentity: xIdentity,
+    embeddedSolanaWallet: const EmbeddedSolanaWallet._(
+      status: EmbeddedSolanaWalletStatus.ambiguous,
+    ),
+  );
+
   factory AccountContextSnapshot.fromEnvelope(
     Object? value, {
     required String expectedUserId,

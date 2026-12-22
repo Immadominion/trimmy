@@ -37,7 +37,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.trimmy.trimmy"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -107,7 +106,14 @@ flutter {
 }
 
 dependencies {
-    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.7")
+    // The published library asks for Android's test helpers, which would put
+    // openable test screens in the app people install.
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.7") {
+        exclude(group = "androidx.test")
+        exclude(group = "androidx.test.ext")
+        exclude(group = "androidx.test.espresso")
+        exclude(group = "androidx.test.services")
+    }
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
     testImplementation("junit:junit:4.13.2")

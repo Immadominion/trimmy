@@ -102,7 +102,7 @@ async function harness(fetch: typeof globalThis.fetch) {
     return {
       enabled: true, ready: true, authenticated: subject !== null, subject, apiOrigin,
       errorCode: options.errorCode ?? null, busy: false, login() {}, logout: async () => {},
-      freshAccessToken: async expected => expected === liveSubject
+      freshIdentityToken: async expected => expected === liveSubject
         ? expected === SUBJECT_A ? TOKEN_A : TOKEN_B : null,
     };
   }

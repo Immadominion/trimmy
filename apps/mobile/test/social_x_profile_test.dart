@@ -56,7 +56,7 @@ Map<String, Object?> _error(String code) => {
 };
 HttpXProfileClient _lookup(
   _Client client, {
-  Future<PracticeAccessToken> Function()? accessToken,
+  Future<PracticeIdentityToken> Function()? identityToken,
   Uri? baseUri,
   Duration timeout = const Duration(seconds: 1),
   bool loopback = false,
@@ -64,9 +64,9 @@ HttpXProfileClient _lookup(
   client: client,
   baseUri: baseUri ?? origin,
   accountId: account,
-  accessToken:
-      accessToken ??
-      () async => const PracticeAccessToken(accountId: account, token: token),
+  identityToken:
+      identityToken ??
+      () async => const PracticeIdentityToken(accountId: account, token: token),
   timeout: timeout,
   allowLoopbackForTests: loopback,
 );
@@ -101,7 +101,7 @@ void main() {
       });
       final lookup = _lookup(
         client,
-        accessToken: () async => PracticeAccessToken(
+        identityToken: () async => PracticeIdentityToken(
           accountId: account.toUpperCase(),
           token: 'fresh-${++tokenCalls}',
         ),
@@ -128,9 +128,9 @@ void main() {
       final client = _Client((_) async => _reply(_envelope()));
       final lookup = _lookup(
         client,
-        accessToken: () async {
+        identityToken: () async {
           tokenCalls++;
-          return const PracticeAccessToken(accountId: account, token: token);
+          return const PracticeIdentityToken(accountId: account, token: token);
         },
       );
       for (final username in [
@@ -156,14 +156,17 @@ void main() {
 
   test('wrong account or unsafe fresh token never reaches HTTP', () async {
     for (final credential in [
-      const PracticeAccessToken(accountId: other, token: token),
-      const PracticeAccessToken(accountId: 'invalid', token: token),
-      const PracticeAccessToken(accountId: account, token: ''),
-      const PracticeAccessToken(accountId: account, token: 'unsafe\nheader'),
+      const PracticeIdentityToken(accountId: other, token: token),
+      const PracticeIdentityToken(accountId: 'invalid', token: token),
+      const PracticeIdentityToken(accountId: account, token: ''),
+      const PracticeIdentityToken(accountId: account, token: 'unsafe\nheader'),
     ]) {
       final client = _Client((_) async => _reply(_envelope()));
       await expectLater(
-        _lookup(client, accessToken: () async => credential).lookup('trimmyhq'),
+        _lookup(
+          client,
+          identityToken: () async => credential,
+        ).lookup('trimmyhq'),
         _fails(
           credential.accountId == account
               ? SocialLookupFailure.unauthenticated
@@ -176,7 +179,7 @@ void main() {
     await expectLater(
       _lookup(
         client,
-        accessToken: () async => throw Exception(token),
+        identityToken: () async => throw Exception(token),
       ).lookup('trimmyhq'),
       _fails(SocialLookupFailure.unauthenticated),
     );
@@ -371,11 +374,11 @@ void main() {
   test(
     'timeout while waiting for a token prevents a late HTTP dispatch',
     () async {
-      final delayed = Completer<PracticeAccessToken>();
+      final delayed = Completer<PracticeIdentityToken>();
       final client = _Client((_) async => _reply(_envelope()));
       final lookup = _lookup(
         client,
-        accessToken: () => delayed.future,
+        identityToken: () => delayed.future,
         timeout: const Duration(milliseconds: 5),
       );
       await expectLater(
@@ -383,7 +386,7 @@ void main() {
         _fails(SocialLookupFailure.timeout),
       );
       delayed.complete(
-        const PracticeAccessToken(accountId: account, token: token),
+        const PracticeIdentityToken(accountId: account, token: token),
       );
       await Future<void>.delayed(Duration.zero);
       expect(client.requests, isEmpty);
@@ -446,9 +449,9 @@ void main() {
     'explicit cancel and close settle pending tokens without future dispatch or Client ownership',
     () async {
       for (final close in [false, true]) {
-        final delayed = Completer<PracticeAccessToken>();
+        final delayed = Completer<PracticeIdentityToken>();
         final client = _Client((_) async => _reply(_envelope()));
-        final lookup = _lookup(client, accessToken: () => delayed.future);
+        final lookup = _lookup(client, identityToken: () => delayed.future);
         final pending = lookup.lookup('trimmyhq');
         final assertion = expectLater(
           pending,
@@ -461,7 +464,7 @@ void main() {
         }
         await assertion;
         delayed.complete(
-          const PracticeAccessToken(accountId: account, token: token),
+          const PracticeIdentityToken(accountId: account, token: token),
         );
         await Future<void>.delayed(Duration.zero);
         expect(client.requests, isEmpty);
@@ -480,16 +483,16 @@ void main() {
     'concurrent call cannot spend a second token or request; cancelled lookup can be replaced',
     () async {
       var tokenCalls = 0;
-      final firstToken = Completer<PracticeAccessToken>();
+      final firstToken = Completer<PracticeIdentityToken>();
       final client = _Client((_) async => _reply(_envelope()));
       final lookup = _lookup(
         client,
-        accessToken: () {
+        identityToken: () {
           tokenCalls++;
           return tokenCalls == 1
               ? firstToken.future
               : Future.value(
-                  const PracticeAccessToken(accountId: account, token: token),
+                  const PracticeIdentityToken(accountId: account, token: token),
                 );
         },
       );
@@ -507,7 +510,7 @@ void main() {
       await firstAssertion;
       expect(await lookup.lookup('trimmyhq'), isA<XPublicProfile>());
       firstToken.complete(
-        const PracticeAccessToken(accountId: other, token: token),
+        const PracticeIdentityToken(accountId: other, token: token),
       );
       await Future<void>.delayed(Duration.zero);
       expect(client.requests.length, 1);

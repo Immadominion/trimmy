@@ -262,7 +262,7 @@ export async function harness(options: {checkpoint?: LaunchCheckpoint | null; tr
   const practice = new PracticeClient({baseUrl: '/api', fetch: api.fetcher, timeoutMs: 1000});
   const market = new ProductMarketClient({baseUrl: '/api', fetch: api.fetcher, timeoutMs: 1000});
   const productApi = new ProductApiClient({baseUrl: '/api', fetch: api.fetcher, timeoutMs: 1000});
-  const account = {subject: 'did:privy:journeyTester', accountId: ACCOUNT_ID, signal: new AbortController().signal, freshAccessToken: async () => 'test.account.proof'};
+  const account = {subject: 'did:privy:journeyTester', accountId: ACCOUNT_ID, signal: new AbortController().signal, freshIdentityToken: async () => 'test.account.proof'};
   const store = new JourneyStore(storage, '/api');
   if (options.savedGuest) {
     const {PracticeSession} = await import('../../src/product/practice-session.js');

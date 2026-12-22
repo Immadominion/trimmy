@@ -34,8 +34,8 @@ HttpFollowedStocksClient _client(
   client: transport,
   baseUri: _base,
   accountId: account,
-  accessToken: () async =>
-      PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+  identityToken: () async =>
+      PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
 );
 
 void main() {
@@ -118,8 +118,8 @@ void main() {
             client: MockClient((_) async => _json(_snapshot())),
             baseUri: Uri.parse('http://api.example'),
             accountId: _account,
-            accessToken: () async =>
-                PracticeAccessToken(accountId: _account, token: 'a.b.c'),
+            identityToken: () async =>
+                PracticeIdentityToken(accountId: _account, token: 'a.b.c'),
           ),
           throwsA(isA<FollowedStocksException>()),
         );
@@ -127,7 +127,7 @@ void main() {
           client: MockClient((_) async => _json(_snapshot())),
           baseUri: _base,
           accountId: _account,
-          accessToken: () async => PracticeAccessToken(
+          identityToken: () async => PracticeIdentityToken(
             accountId: '9f000000-0000-4000-8000-000000000002',
             token: 'a.b.c',
           ),
