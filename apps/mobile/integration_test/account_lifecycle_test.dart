@@ -88,7 +88,7 @@ class _DeviceAuth implements PracticeAuth {
   @override
   Future<void> signOut() async => _emit(const PracticeAuthState.signedOut());
   @override
-  Future<String?> accessToken({required String expectedSubject}) async {
+  Future<String?> identityToken({required String expectedSubject}) async {
     tokenReads++;
     if (state.subject != expectedSubject) return null;
     if (expiredFor == expectedSubject) return _expiredA;
@@ -331,8 +331,8 @@ void main() {
             client: client,
             baseUri: baseUri,
             accountId: accountId,
-            accessToken: () async =>
-                PracticeAccessToken(accountId: accountId, token: token),
+            identityToken: () async =>
+                PracticeIdentityToken(accountId: accountId, token: token),
           );
           final snapshot = await transport.getProgress();
           return {
