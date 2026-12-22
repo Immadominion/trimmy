@@ -43,6 +43,8 @@ export interface StockOrderDraftContext {
   readonly requestStartedAt: string;
   readonly chainObservation?: StockDraftChainObservation;
   readonly validityAuthority: StockDraftValidityAuthority;
+  /** The Jupiter referral account this order was requested with, when Trimmy charges its fee. */
+  readonly referralAccount?: string;
 }
 export interface StockDraftBinding {
   readonly authenticatedUserId: string;
@@ -251,7 +253,7 @@ export function bindStockOrderDraft(payload: unknown, context: StockOrderDraftCo
   try {
     const ctx = record(context, 'STOCK_DRAFT_CONTEXT_INVALID');
     if (Object.keys(ctx).some(key => !['authenticatedUserId', 'verifiedTaker', 'expected', 'requestStartedAt',
-      'chainObservation', 'validityAuthority'].includes(key))) fail('STOCK_DRAFT_CONTEXT_INVALID');
+      'chainObservation', 'validityAuthority', 'referralAccount'].includes(key))) fail('STOCK_DRAFT_CONTEXT_INVALID');
     const owner = userId(ctx['authenticatedUserId']); const wallet = taker(ctx['verifiedTaker']);
     const authority = trustedAuthority(ctx['validityAuthority']);
     const received = authorityNow(authority, 'STOCK_DRAFT_CONTEXT_INVALID');
@@ -289,7 +291,10 @@ export function bindStockOrderDraft(payload: unknown, context: StockOrderDraftCo
         feeMint !== expected.input.mint && feeMint !== expected.output.mint ||
         typeof router !== 'string' || !['metis', 'jupiterz', 'dflow', 'okx'].includes(router)) fail('STOCK_DRAFT_TERMS_MISMATCH');
     // These paths introduce different recipients, signers or fee routing; review separately.
-    for (const key of ['receiver', 'payer', 'referralAccount']) if (data[key] !== undefined && data[key] !== null) fail('STOCK_DRAFT_TERMS_MISMATCH');
+    for (const key of ['receiver', 'payer']) if (data[key] !== undefined && data[key] !== null) fail('STOCK_DRAFT_TERMS_MISMATCH');
+    // Only the fee account Trimmy asked for may appear; Jupiter omits it when it does not apply.
+    const referral = data['referralAccount'];
+    if (referral !== undefined && referral !== null && (ctx['referralAccount'] === undefined || referral !== ctx['referralAccount'])) fail('STOCK_DRAFT_TERMS_MISMATCH');
     if (!rfq) {
       if (data['gasless'] !== undefined && data['gasless'] !== false) fail('STOCK_DRAFT_SIGNER_MISMATCH');
       for (const key of ['signatureFeePayer', 'prioritizationFeePayer', 'rentFeePayer']) {

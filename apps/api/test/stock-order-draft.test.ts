@@ -177,6 +177,13 @@ it('rejects changes to fixed intent, the approved output floor or fee cap', () =
     assert.throws(() => bindStockOrderDraft(payload(change), context()), errorIs('STOCK_DRAFT_SIGNER_MISMATCH'));
   }
 });
+it('accepts only the fee account the order was requested with', () => {
+  const asked = {...context(), referralAccount: other};
+  assert.equal(bindStockOrderDraft(payload({referralAccount: other}), asked).summary.swapFee.basisPoints, 10);
+  // Jupiter leaves it out when the fee account cannot receive this order's fee; the order still fills.
+  assert.ok(bindStockOrderDraft(payload(), asked)); assert.ok(bindStockOrderDraft(payload({referralAccount: null}), asked));
+  assert.throws(() => bindStockOrderDraft(payload({referralAccount: wallet}), asked), errorIs('STOCK_DRAFT_TERMS_MISMATCH'));
+});
 it('captures a bounded fresh provider requote as new terms that always need approval', () => {
   const draft = bindStockOrderDraft(payload({outAmount: '3000000', otherAmountThreshold: '2985000', feeBps: 9,
     feeMint: STOCK_ESTIMATE_ASSET.variantMint, router: 'dflow', expireAt: at(7)}), context());

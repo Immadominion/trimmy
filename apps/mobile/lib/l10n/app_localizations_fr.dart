@@ -4053,7 +4053,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get infoTermsRealMoneyBody =>
-      'Le mode Réel utilise un portefeuille sur le réseau principal (mainnet) de Solana et les actions tokenisées prises en charge. Un ordre peut déplacer des actifs réels quand tu le vérifies et le confirmes. Vérifie l’actif, le montant, les frais et la destination avant d’approuver. Une cotation est une estimation qui peut expirer ; un ordre envoyé ou en attente n’est pas une opération confirmée. Pour l’instant, l’historique affiche les montants des cotations vérifiées, et non un relevé complet des exécutions finales, des frais ou des transferts externes.';
+      'Le mode Réel utilise un portefeuille sur le réseau principal (mainnet) de Solana et les actions tokenisées prises en charge. Un ordre peut déplacer des actifs réels quand tu le vérifies et le confirmes. Vérifie l’actif, le montant, les frais et la destination avant d’approuver. Une cotation est une estimation qui peut expirer ; un ordre envoyé ou en attente n’est pas une opération confirmée. Pour l’instant, l’historique affiche les montants des cotations vérifiées, et non un relevé complet des exécutions finales, des frais ou des transferts externes. Trimmy prélève des frais sur les ordres réels. Ce sont les frais de swap affichés dans la vérification de l’ordre avant que tu confirmes ; ils sont pris sur l’opération, et Jupiter, notre fournisseur de trading, en garde une partie.';
 
   @override
   String get infoTermsTokenizedBody =>

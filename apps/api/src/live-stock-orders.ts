@@ -17,6 +17,7 @@ import {calendarMarketStates} from './stock-market-state.js';
 import type {StockMarketStates,StockMarketStateOf} from './stock-market-state.js';
 import {usMarketMoment} from './us-equity-calendar.js';
 import type {StockIssuerId,StockTermsAcceptance} from './stock-issuers.js';
+import type {TradingFee} from './trading-fee.js';
 import {JUPITER_QUOTE_ASSETS, orderSlippageBps, parseEstimate, stockQuoteAsset} from './jupiter-quote-reader.js';
 import {bindStockOrderDraft, copyStockDraftBytesForReview, STOCK_DRAFT_MAINNET_GENESIS} from './stock-order-draft.js';
 import {SolanaMainnetLookupTableResolver} from './stock-order-lookup-resolver.js';
@@ -158,7 +159,9 @@ interface Options {rpcUrl:string;store:LiveOrderStore;apiKey?:string;fetch?:type
  /** Trusted token prices for the order price check; read from Jupiter by default. */
  prices?:JupiterTokenPrices;
  /** Operator alerts when a signed order fails or never executes. */
- alerts?:OpsAlerts}
+ alerts?:OpsAlerts;
+ /** Trimmy's own fee; without it orders carry only Jupiter's. */
+ fee?:TradingFee}
 
 /** Market states now, live when configured. */
 export async function marketStatesNow(states:StockMarketStates|undefined,now:number):Promise<StockMarketStateOf>{
@@ -249,11 +252,13 @@ export class LiveStockOrders {
     stock.route==='rfq'?['rfq','aggregator']:['aggregator','rfq'];
    // A token's own transfer fee is withheld from what arrives; Jupiter quotes before it.
    const slippageBps=orderSlippageBps(stock.transferFeeBps);
+   const fee=this.options.fee;
    let route=routes[0]!,payload:any,started=0,received=0,providerText='';
    for(const candidate of routes) {
     route=candidate;
     const url=new URL('https://api.jup.ag/swap/v2/order');
-    url.search=new URLSearchParams({inputMint,outputMint,amount:input.amountRaw,taker:wallet,slippageBps:String(slippageBps),excludeRouters:route==='rfq'?'metis,dflow,okx':'jupiterz,dflow,okx',priorityFeeLamports:'100000',broadcastFeeType:'maxCap'}).toString();
+    url.search=new URLSearchParams({inputMint,outputMint,amount:input.amountRaw,taker:wallet,slippageBps:String(slippageBps),excludeRouters:route==='rfq'?'metis,dflow,okx':'jupiterz,dflow,okx',priorityFeeLamports:'100000',broadcastFeeType:'maxCap',
+     ...(fee?{referralAccount:fee.referralAccount,referralFee:String(fee.basisPoints)}:{})}).toString();
     started=this.#now();payload=await this.json(url.toString(),{method:'GET',headers:this.headers()},true);received=this.#now();
     providerText=[payload?.error,payload?.errorMessage].filter(value=>typeof value==='string').join(' ');
     // Only a route with no quote at all moves on; a funding or hours answer is final.
@@ -284,7 +289,7 @@ export class LiveStockOrders {
    const quote=parseEstimate({...payload,transaction:null,taker:null},pair,started,received,slippageBps);
    if(quote.swapFee.basisPoints>100)fail('FEE_TOO_HIGH');
    const expected:StockEstimate={...quote,...input,executionEnabled:false,eligibility:'unverified',amountUnits:'raw_token_units'};
-   const draft=bindStockOrderDraft(payload,{authenticatedUserId:user,verifiedTaker:wallet,expected,requestStartedAt:new Date(received).toISOString(),chainObservation:observation,validityAuthority:{now:this.#now,readChainObservation:()=>this.chain()}});
+   const draft=bindStockOrderDraft(payload,{authenticatedUserId:user,verifiedTaker:wallet,expected,requestStartedAt:new Date(received).toISOString(),chainObservation:observation,...(fee?{referralAccount:fee.referralAccount}:{}),validityAuthority:{now:this.#now,readChainObservation:()=>this.chain()}});
    const binding={authenticatedUserId:user,verifiedTaker:wallet,requestId:draft.summary.requestId,transactionMessageHash:draft.summary.transactionMessageHash,bindingHash:draft.summary.bindingHash};
    const reviewed=await reviewStockOrder(draft,binding,this.#stages,balance.context.slot).catch(error=>{
     if(error?.code==='RECONCILIATION_TAKER_SOL_INSUFFICIENT')fail('ADD_SOL');

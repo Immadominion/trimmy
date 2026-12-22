@@ -6439,7 +6439,7 @@ abstract class AppLocalizations {
   /// Terms paragraph about Real mode. "Real" is the mode name (modeReal). "Mainnet" is Solana's live network. Legal text: translate faithfully and plainly, keep every warning.
   ///
   /// In en, this message translates to:
-  /// **'Real mode uses a Solana mainnet wallet and supported tokenized stocks. An order can move real assets when you review and confirm it. Check the asset, amount, fees and destination before approving. A quote is an estimate that can expire; a submitted or pending order is not a confirmed trade. History currently shows reviewed quote amounts, not a complete statement of final fills, fees or external transfers.'**
+  /// **'Real mode uses a Solana mainnet wallet and supported tokenized stocks. An order can move real assets when you review and confirm it. Check the asset, amount, fees and destination before approving. A quote is an estimate that can expire; a submitted or pending order is not a confirmed trade. History currently shows reviewed quote amounts, not a complete statement of final fills, fees or external transfers. Trimmy charges a fee on real orders. It is the swap fee shown in your order review before you confirm, it comes out of the trade, and our trading provider, Jupiter, keeps a share of it.'**
   String get infoTermsRealMoneyBody;
 
   /// Terms paragraph about the risks of tokenized stocks. Legal text: translate faithfully and plainly, keep every warning.

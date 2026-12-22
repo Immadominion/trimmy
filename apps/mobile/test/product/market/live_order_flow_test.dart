@@ -165,7 +165,7 @@ Map<String, Object?> _order(
     'minimumOutputAmountRaw':
         minimumOutput ?? (side == 'buy' ? '1230000' : '4950000'),
     'totalLamportsUpperBound': '5000',
-    'platformFeeBps': 0,
+    'platformFeeBps': 50,
     'stockUiMultiplier': ?multiplier,
     'simulatedOutputReceivedRaw': ?delivered,
     'route': ?route,
@@ -395,6 +395,9 @@ void main() {
         'amountRaw': '2123456',
         'termsAccepted': {'issuerId': 'xstocks', 'version': termsVersion},
       });
+      // The whole fee is on the review, before the person confirms.
+      expect(find.text('Swap fee'), findsOneWidget);
+      expect(find.text('0.5%'), findsOneWidget);
       // No reviewed multiplier from this server: plain token units.
       expect(find.text('0.012346 NVDAx'), findsOneWidget);
       expect(find.text('0.0123 NVDAx'), findsOneWidget);

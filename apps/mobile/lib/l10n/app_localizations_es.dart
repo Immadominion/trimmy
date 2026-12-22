@@ -4065,7 +4065,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get infoTermsRealMoneyBody =>
-      'El modo Real usa una billetera en la red principal (mainnet) de Solana y las acciones tokenizadas compatibles. Una orden puede mover activos reales cuando la revisas y la confirmas. Revisa el activo, el monto, las comisiones y el destino antes de aprobar. Una cotización es una estimación que puede vencer; una orden enviada o pendiente no es una operación confirmada. Por ahora, el historial muestra los montos de las cotizaciones revisadas, no un estado de cuenta completo de las ejecuciones finales, las comisiones ni las transferencias externas.';
+      'El modo Real usa una billetera en la red principal (mainnet) de Solana y las acciones tokenizadas compatibles. Una orden puede mover activos reales cuando la revisas y la confirmas. Revisa el activo, el monto, las comisiones y el destino antes de aprobar. Una cotización es una estimación que puede vencer; una orden enviada o pendiente no es una operación confirmada. Por ahora, el historial muestra los montos de las cotizaciones revisadas, no un estado de cuenta completo de las ejecuciones finales, las comisiones ni las transferencias externas. Trimmy cobra una comisión en las órdenes reales. Es la comisión de intercambio que ves al revisar la orden antes de confirmarla; se descuenta de la operación y Jupiter, nuestro proveedor de trading, se queda con una parte.';
 
   @override
   String get infoTermsTokenizedBody =>

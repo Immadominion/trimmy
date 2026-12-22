@@ -196,6 +196,28 @@ test('live preview requests each selected stock in both directions and reports n
  }
 });
 
+test('orders ask Jupiter for the Trimmy fee on every route, and for none when it is not configured',async()=>{
+ const wallet=fixture().order.wallet,asset=STOCK_TRADING_ASSETS.find(a=>a.issuerId!=='ondo')!;
+ const store:LiveOrderStore={read:async()=>null,create:async()=>{throw Error('unexpected write');},begin:async()=>{throw Error('unexpected dispatch');},resolve:async()=>{throw Error('unexpected write');}};
+ for(const fee of [undefined,{referralAccount:STOCK_TRADING_ASSETS[1]!.mint,basisPoints:50}]) {
+  const asked:(string|null)[][]=[];
+  const fake=async(rawUrl:URL|RequestInfo,options?:RequestInit)=>{
+   const url=new URL(String(rawUrl));
+   if(url.pathname.endsWith('/order')) {
+    asked.push([url.searchParams.get('referralAccount'),url.searchParams.get('referralFee')]);
+    return Response.json({error:'Failed to get quotes'},{status:400});
+   }
+   const request=JSON.parse(String(options?.body));
+   const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':request.method==='getBlockHeight'?100:{context:{slot:501},value:9_435_303};
+   return Response.json({jsonrpc:'2.0',id:1,result});
+  };
+  const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store,fetch:fake as typeof fetch,...(fee?{fee}:{})});
+  await assert.rejects(service.preview('user',wallet,{assetId:asset.assetId,variantMint:asset.mint,side:'buy',amountRaw:'5000000',termsAccepted:terms(asset)}),/NO_ROUTE/);
+  const each=fee?[fee.referralAccount,'50']:[null,null];
+  assert.deepEqual(asked,[each,each]);
+ }
+});
+
 test('live preview refuses a swapped issuer/company identity before touching a wallet or provider',async()=>{
  let reads=0;
  const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store:{} as LiveOrderStore,fetch:async()=>{reads++;throw Error('unexpected');}});

@@ -4059,7 +4059,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get infoTermsRealMoneyBody =>
-      'O modo Real usa uma carteira na rede principal (mainnet) da Solana e as ações tokenizadas compatíveis. Uma ordem pode movimentar ativos reais quando você a revisa e confirma. Confira o ativo, o valor, as taxas e o destino antes de aprovar. Uma cotação é uma estimativa que pode expirar; uma ordem enviada ou pendente não é uma operação confirmada. Por enquanto, o histórico mostra os valores das cotações revisadas, não um extrato completo das execuções finais, das taxas ou das transferências externas.';
+      'O modo Real usa uma carteira na rede principal (mainnet) da Solana e as ações tokenizadas compatíveis. Uma ordem pode movimentar ativos reais quando você a revisa e confirma. Confira o ativo, o valor, as taxas e o destino antes de aprovar. Uma cotação é uma estimativa que pode expirar; uma ordem enviada ou pendente não é uma operação confirmada. Por enquanto, o histórico mostra os valores das cotações revisadas, não um extrato completo das execuções finais, das taxas ou das transferências externas. A Trimmy cobra uma taxa nas ordens reais. É a taxa de swap que aparece na revisão da ordem antes de você confirmar; ela sai da própria operação, e a Jupiter, nossa provedora de negociação, fica com uma parte.';
 
   @override
   String get infoTermsTokenizedBody =>

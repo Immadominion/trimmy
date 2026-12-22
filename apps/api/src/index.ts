@@ -8,6 +8,7 @@ import {StockTokenDirectory, withCatalogSnapshot} from './stock-token-directory.
 import {jupiterSharePrices} from './stock-share-prices.js';
 import {JupiterTokenPrices} from './stock-token-prices.js';
 import {readOpsAlerts} from './ops-alerts.js';
+import {readTradingFee} from './trading-fee.js';
 import {WalletTransfers} from './wallet-transfers.js';
 import {readWalletFundingConfig} from './wallet-funding-config.js';
 import {readCrossmintOnramp} from './crossmint-onramp.js';
@@ -114,6 +115,8 @@ const marketStates = liveRpc ? new StockMarketStates({ondo: new OndoMarketStatus
   pauses: new StockMintPauseReader({rpcUrl: liveRpc}), mints: () => stockTradingAssets().map(asset => asset.mint)}) : undefined;
 // Trusted per-share prices: the order price check and holdings values share them.
 const tokenPrices = new JupiterTokenPrices(process.env['JUPITER_API_KEY'] ? {apiKey: process.env['JUPITER_API_KEY']} : {});
+// Trimmy's own fee on real orders, when a Jupiter referral account is configured.
+const tradingFee = readTradingFee(process.env);
 const liveStocks = liveRpc &&
     practice.liveOrderStore && practice.authenticateContext && linkedIdentities
   ? {authenticate: practice.authenticateContext, identities: linkedIdentities,
@@ -121,6 +124,7 @@ const liveStocks = liveRpc &&
       ...(marketStates ? {marketStates} : {}),
       ...(tokenDirectory ? {directory: tokenDirectory} : {}),
       service: new LiveStockOrders({rpcUrl: liveRpc, store: practice.liveOrderStore, prices: tokenPrices, ...(alerts ? {alerts} : {}),
+        ...(tradingFee ? {fee: tradingFee} : {}),
         ...(marketStates ? {marketStates} : {}),
         ...(tokenDirectory ? {directory: tokenDirectory} : {}),
         ...(process.env['JUPITER_API_KEY'] ? {apiKey: process.env['JUPITER_API_KEY']} : {})})}
