@@ -92,4 +92,31 @@ class MobileWalletWireTest {
         assertEquals("CANCELLED", MobileWalletOutcome.failure(false, false, cancelled = true))
         assertEquals("ACCOUNT_CHANGED", MobileWalletOutcome.failure(false, false, "MOBILE_WALLET_ACCOUNT_CHANGED"))
     }
+
+    @Test fun signInTextIsFixedAndMatchesTheServerByteForByte() {
+        val challenge = MobileWalletSignIn.of("0".repeat(32), "2026-12-22T10:00:00.000Z", "2026-12-22T10:10:00.000Z")!!
+        // The same literal as apps/api/test/wallet-sign-in.test.ts.
+        assertEquals(
+            "trimmy.xyz wants you to sign in with your Solana account:\nSo11111111111111111111111111111111111111112\n\n" +
+                "Sign in to Trimmy. This is free and cannot move your money.\n\nURI: https://trimmy.xyz\nVersion: 1\n" +
+                "Chain ID: solana:mainnet\nNonce: ${"0".repeat(32)}\nIssued At: 2026-12-22T10:00:00.000Z\nExpiration Time: 2026-12-22T10:10:00.000Z",
+            challenge.message("So11111111111111111111111111111111111111112"),
+        )
+    }
+
+    @Test fun signInRefusesAnythingThatCouldAddWordsToTheText() {
+        val time = "2026-12-22T10:00:00.000Z"
+        val nonce = "0".repeat(32)
+        assertNull(MobileWalletSignIn.of("$nonce\nURI: https://other.example", time, time))
+        assertNull(MobileWalletSignIn.of(nonce, "$time\n", time))
+        assertNull(MobileWalletSignIn.of(nonce, time, "tomorrow"))
+        assertNull(MobileWalletSignIn.of(null, time, time))
+    }
+
+    @Test fun addressesAreExactlyThirtyTwoBytes() {
+        assertTrue(MobileWalletWire.isAddress(source))
+        assertFalse(MobileWalletWire.isAddress("1".repeat(64)))
+        assertFalse(MobileWalletWire.isAddress("not an address"))
+        assertFalse(MobileWalletWire.isAddress(""))
+    }
 }

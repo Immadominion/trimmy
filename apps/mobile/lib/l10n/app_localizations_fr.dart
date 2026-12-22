@@ -3170,6 +3170,21 @@ class AppLocalizationsFr extends AppLocalizations {
       'La connexion n’est pas disponible pour le moment.';
 
   @override
+  String get signInErrorProviderTrouble =>
+      'Cette méthode de connexion a un problème avec les nouveaux comptes. Tu as déjà un compte ? Réessaie dans quelques minutes.';
+
+  @override
+  String get signInContinueWithWallet => 'Continuer avec un portefeuille';
+
+  @override
+  String get signInErrorNoWallet =>
+      'Aucun portefeuille Solana trouvé sur ce téléphone. Installes-en un, puis réessaie.';
+
+  @override
+  String get signInErrorWallet =>
+      'Impossible de te connecter avec ce portefeuille. Réessaie.';
+
+  @override
   String get signInErrorEmailInvalid => 'Saisis une adresse e-mail complète.';
 
   @override
@@ -3984,7 +3999,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get infoPrivacyAccountBody =>
-      'La connexion passe par Privy et par le fournisseur d’e-mail ou de réseau social que tu choisis. Trimmy reçoit des identifiants de compte, des informations d’authentification de session et les données disponibles des comptes liés, comme ton e-mail, ton pseudo ou ta photo de profil, pour t’authentifier et récupérer ta progression. Continuer en tant qu’invité crée une session distincte ; l’activité en mode invité peut aussi être enregistrée sur notre serveur. Te connecter peut associer cette progression à ton compte.';
+      'La connexion passe par Privy et par le fournisseur d’e-mail ou de réseau social que tu choisis. Trimmy reçoit des identifiants de compte, des informations d’authentification de session et les données disponibles des comptes liés, comme ton e-mail, ton pseudo ou ta photo de profil, pour t’authentifier et récupérer ta progression. Si tu continues plutôt avec ton propre portefeuille Solana, Trimmy reçoit son adresse publique et un message de connexion signé, sans e-mail ni compte social. Continuer en tant qu’invité crée une session distincte ; l’activité en mode invité peut aussi être enregistrée sur notre serveur. Te connecter peut associer cette progression à ton compte.';
 
   @override
   String get infoPrivacyPracticeBody =>
@@ -4002,7 +4017,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get infoPrivacyWalletsBody =>
-      'Privy fournit le portefeuille intégré et l’interface de signature. Trimmy utilise ton adresse Solana publique pour lire les soldes, demander des cotations et préparer les transactions que tu vérifies. Notre serveur reçoit les transactions signées pour les soumettre et conserve les conditions de l’ordre, les références de transaction et leur statut. Les adresses de portefeuille, les montants de tokens et les signatures de transaction sont publics sur la blockchain. Fermer Trimmy ne peut pas effacer ces données.';
+      'Privy fournit le portefeuille intégré et l’interface de signature. Si tu t’es connecté avec ton propre portefeuille, cette application garde tes clés et te demande d’approuver chaque transaction. Trimmy utilise ton adresse Solana publique pour lire les soldes, demander des cotations et préparer les transactions que tu vérifies. Notre serveur reçoit les transactions signées pour les soumettre et conserve les conditions de l’ordre, les références de transaction et leur statut. Les adresses de portefeuille, les montants de tokens et les signatures de transaction sont publics sur la blockchain. Fermer Trimmy ne peut pas effacer ces données.';
 
   @override
   String get infoPrivacyFundingTitle => 'Ajout d’argent';

@@ -163,4 +163,68 @@ void main() {
       expect(calls[1].arguments, {'requestHash': hash});
     },
   );
+
+  test('signing in sends only the one-time values', () async {
+    response = {'address': source, 'signature': signature, 'extra': 'ignored'};
+    final signed = await service.signIn(
+      nonce: '0' * 32,
+      issuedAt: '2026-12-22T10:00:00.000Z',
+      expirationTime: '2026-12-22T10:10:00.000Z',
+    );
+    expect((signed.address, signed.signature), (source, signature));
+    expect(calls.single.method, 'signIn');
+    // The words a wallet shows are fixed in the app, never passed along.
+    expect(calls.single.arguments, {
+      'nonce': '0' * 32,
+      'issuedAt': '2026-12-22T10:00:00.000Z',
+      'expirationTime': '2026-12-22T10:10:00.000Z',
+    });
+    for (final bad in <Object?>[
+      null,
+      {'address': source},
+      {'address': 'bad', 'signature': signature},
+      {'address': source, 'signature': 'bad'},
+    ]) {
+      response = bad;
+      await expectLater(
+        service.signIn(nonce: '', issuedAt: '', expirationTime: ''),
+        throwsA(code('MOBILE_WALLET_UNAVAILABLE')),
+      );
+    }
+  });
+
+  test('a transaction comes back signed, or not at all', () async {
+    response = {'signedTransaction': wire};
+    expect(
+      await service.signTransaction(address: source, transaction: wire),
+      wire,
+    );
+    expect(calls.single.method, 'signTransaction');
+    expect(calls.single.arguments, {
+      'address': source,
+      'unsignedTransaction': wire,
+    });
+    for (final bad in <Object?>[
+      null,
+      {'signedTransaction': ''},
+      {'signedTransaction': 'A' * 1645},
+      {'signedTransaction': 1},
+    ]) {
+      response = bad;
+      await expectLater(
+        service.signTransaction(address: source, transaction: wire),
+        throwsA(code('MOBILE_WALLET_UNAVAILABLE')),
+      );
+    }
+    calls.clear();
+    await expectLater(
+      service.signTransaction(address: 'bad', transaction: wire),
+      throwsA(code('MOBILE_WALLET_INVALID_TRANSACTION')),
+    );
+    await expectLater(
+      service.signTransaction(address: source, transaction: 'A' * 1645),
+      throwsA(code('MOBILE_WALLET_INVALID_TRANSACTION')),
+    );
+    expect(calls, isEmpty);
+  });
 }

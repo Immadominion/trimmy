@@ -3085,6 +3085,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get signInUnavailable => 'Sign-in is unavailable right now.';
 
   @override
+  String get signInErrorProviderTrouble =>
+      'This sign-in method is having issues for new users. Already have an account? Try again in a few minutes.';
+
+  @override
+  String get signInContinueWithWallet => 'Continue with a wallet';
+
+  @override
+  String get signInErrorNoWallet =>
+      'No Solana wallet found on this phone. Install one, then try again.';
+
+  @override
+  String get signInErrorWallet =>
+      'We couldn’t sign in with that wallet. Try again.';
+
+  @override
   String get signInErrorEmailInvalid => 'Enter a full email address.';
 
   @override
@@ -3882,7 +3897,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infoPrivacyAccountBody =>
-      'Sign-in uses Privy and the email or social provider you choose. Trimmy receives account identifiers, session credentials and available linked-account details, such as your email, handle or profile image, to authenticate you and recover your progress. Continuing as a guest creates a separate session; guest activity can also be stored on our server. Signing in can link that progress to your account.';
+      'Sign-in uses Privy and the email or social provider you choose. Trimmy receives account identifiers, session credentials and available linked-account details, such as your email, handle or profile image, to authenticate you and recover your progress. If you continue with your own Solana wallet instead, Trimmy receives its public address and a signed sign-in message, and no email or social account. Continuing as a guest creates a separate session; guest activity can also be stored on our server. Signing in can link that progress to your account.';
 
   @override
   String get infoPrivacyPracticeBody =>
@@ -3900,7 +3915,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infoPrivacyWalletsBody =>
-      'Privy supplies the embedded wallet and signing interface. Trimmy uses your public Solana address to read balances, request quotes and prepare reviewed transactions. Our server receives signed transactions for submission and stores order terms, transaction references and status. Wallet addresses, token amounts and transaction signatures are public on the blockchain. Closing Trimmy cannot erase those records.';
+      'Privy supplies the embedded wallet and signing interface. If you signed in with your own wallet, that wallet app holds your keys and asks you to approve each transaction. Trimmy uses your public Solana address to read balances, request quotes and prepare reviewed transactions. Our server receives signed transactions for submission and stores order terms, transaction references and status. Wallet addresses, token amounts and transaction signatures are public on the blockchain. Closing Trimmy cannot erase those records.';
 
   @override
   String get infoPrivacyFundingTitle => 'Funding';

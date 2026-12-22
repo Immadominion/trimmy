@@ -426,6 +426,14 @@ void main() {
       await _seed(store, server);
       final a = store.bindings().keyFor(_didA);
       expect(store.bindings().keyFor(_didB), isNot(a));
+      final wallet = 'solana:So11111111111111111111111111111111111111112';
+      expect(store.bindings().keyFor(wallet), isNot(a));
+      for (final bad in ['solana:', 'solana:0OIl', '$wallet\n', 'x$wallet']) {
+        expect(
+          () => store.bindings().keyFor(bad),
+          throwsA(isA<PracticeSyncException>()),
+        );
+      }
       expect(store.bindings(app: 'other-app').keyFor(_didA), isNot(a));
       expect(
         store.bindings(api: Uri.parse('https://other.example')).keyFor(_didA),

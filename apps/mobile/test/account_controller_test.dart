@@ -127,6 +127,36 @@ class _SigningAuth extends _Auth implements WalletTradeSigner {
   }
 }
 
+/// A wallet account: its wallet asks the user, and may misbehave.
+class _OwnWalletAuth extends _SigningAuth implements WalletSignInAuth {
+  _OwnWalletAuth(super.key, String subject) {
+    state = PracticeAuthState.signedIn(subject);
+  }
+  bool alter = false, never = false;
+  @override
+  bool get walletSignInAvailable => true;
+  @override
+  bool get usesOwnWallet => true;
+  @override
+  Future<PracticeSignInResult> signInWithWallet() async =>
+      PracticeSignInResult.signedIn;
+  @override
+  Future<String> signReviewedTransaction({
+    required String expectedSubject,
+    required String wallet,
+    required String transaction,
+  }) async {
+    if (never) return Completer<String>().future;
+    final bytes = base64Decode(transaction);
+    if (alter) bytes[bytes.length - 1] ^= 1;
+    return super.signReviewedTransaction(
+      expectedSubject: expectedSubject,
+      wallet: wallet,
+      transaction: base64Encode(bytes),
+    );
+  }
+}
+
 class _Store implements PracticeSyncStore {
   final values = <String, String>{};
   final writes = <String>[];
@@ -537,11 +567,38 @@ void main() {
     },
   );
 
+  const neverClaimable = {
+    GuestSessionFailure.accountAlreadySaved,
+    GuestSessionFailure.expired,
+    GuestSessionFailure.revoked,
+    GuestSessionFailure.alreadyClaimed,
+  };
+
+  test(
+    'a guest desk that can never be claimed does not lock anyone out',
+    () async {
+      for (final failure in neverClaimable) {
+        final guests = _GuestSessions()
+          ..claimOverride = (_) async => throw GuestSessionException(failure);
+        final h = _Harness(guestSessions: guests);
+
+        await h.controller.initialize();
+        expect(h.controller.phase, AccountPhase.active, reason: failure.name);
+        expect(h.controller.accountId, _a, reason: failure.name);
+        expect(
+          h.controller.hasPreservedGuestDesk,
+          isTrue,
+          reason: failure.name,
+        );
+
+        await h.close();
+      }
+    },
+  );
+
   test('all other guest claim failures still block account opening', () async {
     for (final failure in GuestSessionFailure.values.where(
-      (value) =>
-          value != GuestSessionFailure.accountAlreadySaved &&
-          value != GuestSessionFailure.expired,
+      (value) => !neverClaimable.contains(value),
     )) {
       final guests = _GuestSessions()
         ..claimOverride = (_) async => throw GuestSessionException(failure);
@@ -1651,6 +1708,69 @@ void main() {
       expect(auth.asked, 1);
       expect(signed, isNot(transaction));
       h.controller.dispose();
+    },
+  );
+
+  test(
+    'a wallet account signs by its own wallet, with time to approve',
+    () async {
+      final key = await Ed25519().newKeyPairFromSeed(List.filled(32, 7));
+      final wallet = base58encode((await key.extractPublicKey()).bytes);
+      final auth = _OwnWalletAuth(key, 'A');
+      final signer = ProofSigner(),
+          h = _Harness(auth: auth, walletSigner: signer);
+      await h.controller.initialize();
+      await _settle();
+      expect(h.controller.phase, AccountPhase.active);
+      expect(h.controller.usesOwnWallet, isTrue);
+      // No provider wallet: nothing to prove, and nothing to fund it from.
+      expect(h.controller.walletPossessionController, isNull);
+      expect(await h.controller.externalFundingAvailable(), isFalse);
+
+      final transaction = await tradeTransaction(
+        wallet: wallet,
+        mint: account_data.nvidiaMint,
+        outputRaw: '1240000',
+      );
+      Future<String> sign() => h.controller.signReviewedTransaction(
+        wallet: wallet,
+        transaction: transaction,
+        expiresAt: DateTime.now().toUtc().add(
+          const Duration(milliseconds: 400),
+        ),
+        check: (_) async {},
+      );
+      expect(await sign(), isNot(transaction));
+
+      // A wallet that changes the order gets nothing out of Trimmy.
+      auth.alter = true;
+      await expectLater(sign(), throwsA(isA<WalletTradeException>()));
+      // Nor does an approval after the price expired.
+      auth
+        ..alter = false
+        ..never = true;
+      await expectLater(sign(), throwsA(isA<TimeoutException>()));
+      h.controller.dispose();
+    },
+  );
+
+  test(
+    'a guest desk opens only when the user asks, or the provider says',
+    () async {
+      final h = _Harness(authState: const PracticeAuthState.failed());
+      await h.controller.initialize();
+      expect(h.controller.phase, AccountPhase.error);
+      expect(h.controller.signInProviderFailed, isTrue);
+      expect(h.controller.canSignInWithWallet, isFalse);
+      h.controller.continueAsGuest();
+      expect(h.controller.phase, AccountPhase.guest);
+      // The provider is back, and the account it knows comes back with it.
+      h.auth.emit(const PracticeAuthState.signedIn('A'));
+      await _settle();
+      expect(h.controller.phase, AccountPhase.active);
+      h.controller.continueAsGuest();
+      expect(h.controller.phase, AccountPhase.active);
+      await h.close();
     },
   );
 }

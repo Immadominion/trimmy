@@ -16,6 +16,8 @@ import type { ApiOptions } from './app.js';
 import { PostgresPracticeRepository } from './postgres-practice-repository.js';
 import { PostgresPracticeAccounts } from './postgres-practice-accounts.js';
 import { PrivyPracticeIdentityVerifier } from './privy-practice-auth.js';
+import { PostgresWalletSessions } from './postgres-wallet-sessions.js';
+import { WalletSignIn, eitherIdentityVerifier } from './wallet-sign-in.js';
 import { createPracticeAccountContextAuthenticator, createPracticeAuthenticator } from './practice-session-routes.js';
 import { PRACTICE_ASSET_IDS } from '@trimmy/domain';
 import { PostgresWatchlistRepository } from './postgres-watchlist-repository.js';
@@ -48,6 +50,8 @@ export interface PracticeRuntimeConfig {
   readonly verificationKey: string;
   /** False when PRIVY_ACCESS_TOKENS is "refuse": only identity tokens sign a request in. */
   readonly acceptAccessTokens: boolean;
+  /** False turns off signing in with a wallet of one's own. */
+  readonly walletSignIn?: boolean;
   readonly database: PoolConfig;
   readonly browserOrigins: readonly string[];
   readonly guestSource: GuestCreationSourceConfig;
@@ -120,11 +124,14 @@ export function readPracticeRuntimeConfig(env: Readonly<Record<string, string | 
     if (!/^[a-zA-Z0-9_.-]{1,63}$/.test(database) || !/^[a-zA-Z0-9_.@-]{1,128}$/.test(user) ||
         !password || password.length > 512 || /[\x00-\x1f\x7f]/.test(password) ||
         !Number.isInteger(port) || port < 1 || port > 65535) invalid();
+    const walletSignIn = env['TRIMMY_WALLET_SIGN_IN'];
+    if (walletSignIn !== undefined && walletSignIn !== '' && walletSignIn !== 'on' && walletSignIn !== 'off') invalid();
     const accessTokens = env['PRIVY_ACCESS_TOKENS'];
     if (accessTokens !== undefined && accessTokens !== '' && accessTokens !== 'accept' && accessTokens !== 'refuse') invalid();
     return Object.freeze({
       appId,
       acceptAccessTokens: accessTokens !== 'refuse',
+      walletSignIn: walletSignIn !== 'off',
       browserOrigins,
       guestSource,
       relationshipModerationRole,
@@ -145,7 +152,7 @@ export function readPracticeRuntimeConfig(env: Readonly<Record<string, string | 
 
 export interface PracticeRuntime {
   readonly appId?: string;
-  readonly options: Pick<ApiOptions, 'practice' | 'practiceSessions' | 'guestSessions' | 'productProfile' | 'watchlist' |
+  readonly options: Pick<ApiOptions, 'practice' | 'practiceSessions' | 'walletSignIn' | 'guestSessions' | 'productProfile' | 'watchlist' |
     'workdays' | 'dailyDesk' | 'community' | 'career' | 'careerReasonSharing' | 'socialRelationships' | 'invitations' | 'accountClosure' |
     'browserOrigins' | 'readiness' | 'following' | 'liveTradeHistory' | 'reminders' | 'events'>;
   readonly authenticate?: ReturnType<typeof createPracticeAuthenticator>;
@@ -170,7 +177,7 @@ export interface PracticeRuntime {
 export function createPracticeRuntime(config: PracticeRuntimeConfig | null): PracticeRuntime {
   if (!config) return {options: {}, close: async () => {}};
   // Validate the public verification key before creating a pool.
-  const verifier = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey,
+  const provider = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey,
     acceptAccessTokens: config.acceptAccessTokens});
   const pool = new Pool(config.database);
   // Orders and transfers have connections of their own. Only a request with a
@@ -180,6 +187,11 @@ export function createPracticeRuntime(config: PracticeRuntimeConfig | null): Pra
   for (const each of [pool, moneyPool]) {
     each.on('error', () => { process.stderr.write('Practice database connection failed.\n'); });
   }
+  // A wallet's own sign-in, which works without the provider. TRIMMY_WALLET_SIGN_IN=off
+  // stops it and refuses its open sessions.
+  const walletSignIn = config.walletSignIn
+    ? new WalletSignIn({appId: config.appId, store: new PostgresWalletSessions(pool), secret: config.guestSource.hmacKey}) : undefined;
+  const verifier = eitherIdentityVerifier(provider, walletSignIn);
   const accounts = new PostgresPracticeAccounts(pool);
   const sessions = {verifier, accounts};
   const authenticate = createPracticeAuthenticator(sessions);
@@ -220,6 +232,7 @@ export function createPracticeRuntime(config: PracticeRuntimeConfig | null): Pra
       liveTradeHistory: {authenticate, repository: new PostgresLiveTradeHistory(pool)},
       browserOrigins: config.browserOrigins,
       practiceSessions: sessions,
+      ...(walletSignIn ? {walletSignIn: {service: walletSignIn, source: guestSource}} : {}),
       guestSessions: {repository: guestSessionRepository, verifier, source: guestSource},
       productProfile: {
         repository: new PostgresProductProfileRepository(pool),
@@ -251,7 +264,7 @@ export function createPracticeRuntime(config: PracticeRuntimeConfig | null): Pra
       invitations: {repository: invitationsRepository, authenticate, newId: () => randomUUID()},
       accountClosure: {repository: accountClosureRepository, authenticate},
       // Readiness checks this pool only. Providers stay out of it by design.
-      readiness: new PostgresReadinessProbe(pool, {requiredVersion: '0040_push_language'}),
+      readiness: new PostgresReadinessProbe(pool, {requiredVersion: '0041_wallet_sign_in'}),
     },
     close: async () => { await Promise.all([pool.end(), moneyPool.end()]); },
   };

@@ -49,7 +49,35 @@ abstract interface class MobileWalletService {
   });
 }
 
-class MethodChannelMobileWalletService implements MobileWalletService {
+/// The wallet's answer to one sign-in request: which wallet, and its signature.
+class WalletSignInProof {
+  const WalletSignInProof({required this.address, required this.signature});
+  final String address, signature;
+}
+
+/// A wallet the user already has, used as the account's own wallet.
+///
+/// The key stays in that wallet. It asks the user to approve every signature,
+/// and nothing here sends a transaction.
+abstract interface class OwnWallet {
+  bool get available;
+
+  /// The wallet shows Trimmy's fixed sign-in text with this one-time number.
+  Future<WalletSignInProof> signIn({
+    required String nonce,
+    required String issuedAt,
+    required String expirationTime,
+  });
+
+  /// Signs one transaction the caller has already checked. Base64 both ways.
+  Future<String> signTransaction({
+    required String address,
+    required String transaction,
+  });
+}
+
+class MethodChannelMobileWalletService
+    implements MobileWalletService, OwnWallet {
   const MethodChannelMobileWalletService({
     this.channel = const MethodChannel('com.trimmy.trimmy/mobile_wallet'),
     this.supported,
@@ -127,6 +155,49 @@ class MethodChannelMobileWalletService implements MobileWalletService {
       throw const MobileWalletException('MOBILE_WALLET_OUTCOME_UNKNOWN');
     }
     return value['signature'] as String;
+  }
+
+  @override
+  Future<WalletSignInProof> signIn({
+    required String nonce,
+    required String issuedAt,
+    required String expirationTime,
+  }) async {
+    final value = await _call('signIn', {
+      'nonce': nonce,
+      'issuedAt': issuedAt,
+      'expirationTime': expirationTime,
+    });
+    if (value is! Map ||
+        value['address'] is! String ||
+        !_address.hasMatch(value['address'] as String) ||
+        value['signature'] is! String ||
+        !_signature.hasMatch(value['signature'] as String)) {
+      throw const MobileWalletException('MOBILE_WALLET_UNAVAILABLE');
+    }
+    return WalletSignInProof(
+      address: value['address'] as String,
+      signature: value['signature'] as String,
+    );
+  }
+
+  @override
+  Future<String> signTransaction({
+    required String address,
+    required String transaction,
+  }) async {
+    if (!_address.hasMatch(address) || transaction.length > 1644) {
+      throw const MobileWalletException('MOBILE_WALLET_INVALID_TRANSACTION');
+    }
+    final value = await _call('signTransaction', {
+      'address': address,
+      'unsignedTransaction': transaction,
+    });
+    final signed = value is Map ? value['signedTransaction'] : null;
+    if (signed is! String || signed.isEmpty || signed.length > 1644) {
+      throw const MobileWalletException('MOBILE_WALLET_UNAVAILABLE');
+    }
+    return signed;
   }
 
   @override

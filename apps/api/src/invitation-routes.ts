@@ -4,7 +4,7 @@ import type {PracticeIdentity} from './practice-identity.js';
 import {parsePracticeUserId} from './practice-repository.js';
 import {PracticeAuthenticationUnavailable} from './practice-session-routes.js';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
-import {PrivyLinkedIdentityError} from './privy-linked-identities.js';
+import {PrivyLinkedIdentityError, isLinkedIdentityProvider} from './privy-linked-identities.js';
 import type {PrivyLinkedIdentityErrorCode, PrivyLinkedIdentityResolution} from './privy-linked-identities.js';
 import {parseXPublicProfile, XProfileLookupError} from './x-profile-lookup.js';
 import type {XProfileLookupErrorCode, XProfileResolver} from './x-profile-lookup.js';
@@ -303,7 +303,7 @@ type ProjectedX = Readonly<{subject: string; handleSnapshot: string; verifiedAt:
 function projectXResolution(value: unknown, identity: PracticeIdentity): ProjectedX | null {
   const resolution = plainObject(value);
   const twitter = resolution && plainObject(ownData(resolution, 'twitter'));
-  if (!resolution || ownData(resolution, 'provider') !== 'privy' ||
+  if (!resolution || !isLinkedIdentityProvider(ownData(resolution, 'provider')) ||
       ownData(resolution, 'subject') !== identity.subject || !twitter) {
     throw new PrivyLinkedIdentityError('PRIVY_USER_RESPONSE_INVALID');
   }

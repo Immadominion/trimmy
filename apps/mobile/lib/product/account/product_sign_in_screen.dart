@@ -21,6 +21,11 @@ enum _SignInError {
   emailInvalid,
   sendFailed,
   codeMissing,
+
+  /// The provider failed, and this phone can sign in with a wallet instead.
+  provider,
+  noWallet,
+  wallet,
 }
 
 /// The account gate is a page because saving a desk is a meaningful decision.
@@ -90,14 +95,45 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
         _SignInError.emailInvalid => l10n.signInErrorEmailInvalid,
         _SignInError.sendFailed => l10n.signInErrorSendCode,
         _SignInError.codeMissing => l10n.signInErrorCodeMissing,
+        _SignInError.provider => l10n.signInErrorProviderTrouble,
+        _SignInError.noWallet => l10n.signInErrorNoWallet,
+        _SignInError.wallet => l10n.signInErrorWallet,
       };
 
+  bool get _canUseWallet => widget.controller?.canSignInWithWallet ?? false;
+
+  /// What to say when the provider failed. Where the wallet can take over, it
+  /// is offered, unless the phone is offline and nothing would work.
+  Future<_SignInError> _providerError(_SignInError other) async {
+    final controller = widget.controller;
+    if (controller == null || !_canUseWallet) return other;
+    return await controller.serverReachable()
+        ? _SignInError.provider
+        : _SignInError.connection;
+  }
+
+  /// The error on screen, whether from this visit or from starting the app.
+  _SignInError? get _shownError =>
+      _error ??
+      (widget.controller?.phase != AccountPhase.error
+          ? null
+          : _canUseWallet && widget.controller!.signInProviderFailed
+          ? _SignInError.provider
+          : _SignInError.connection);
+
+  /// The wallet is offered with the error it answers. A code that did not work
+  /// may be a mistyped one, or a provider that turned a new user away.
+  bool get _offerWallet =>
+      _canUseWallet &&
+      const {
+        _SignInError.provider,
+        _SignInError.code,
+        _SignInError.wallet,
+      }.contains(_shownError);
+
   String? _visibleError(AppLocalizations l10n) {
-    final error = _error;
-    if (error != null) return _errorText(error, l10n);
-    return widget.controller?.phase == AccountPhase.error
-        ? _connectionError(l10n)
-        : null;
+    final error = _shownError;
+    return error == null ? null : _errorText(error, l10n);
   }
 
   @override
@@ -187,23 +223,40 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
         if (controller == null) return;
         final result = await controller.signIn(provider);
         if (!_isCurrentOperation(operation, controller)) return;
-        _handleSignInResult(result, email: false);
+        final failure =
+            result == PracticeSignInResult.failed ||
+                result == PracticeSignInResult.unavailable
+            ? await _providerError(_SignInError.unavailable)
+            : _SignInError.unavailable;
+        if (!_isCurrentOperation(operation, controller)) return;
+        _handleSignInResult(result, failure: failure);
       });
 
-  void _handleSignInResult(PracticeSignInResult result, {required bool email}) {
+  Future<void> _useWallet() => _run((operation) async {
+    final controller = widget.controller;
+    if (controller == null) return;
+    final result = await controller.signInWithWallet();
+    if (!_isCurrentOperation(operation, controller)) return;
+    _handleSignInResult(result, failure: _SignInError.wallet);
+  });
+
+  void _handleSignInResult(
+    PracticeSignInResult result, {
+    required _SignInError failure,
+  }) {
     final phase = widget.controller?.phase;
     if (phase == AccountPhase.active) return;
     if (result == PracticeSignInResult.cancelled) {
       setState(() => _error = _SignInError.closed);
+    } else if (result == PracticeSignInResult.noWallet) {
+      setState(() => _error = _SignInError.noWallet);
     } else if (phase == AccountPhase.error ||
         result == PracticeSignInResult.signedIn ||
         result == PracticeSignInResult.sessionChanged) {
       // A provider credential is not a completed server account connection.
       setState(() => _error = _SignInError.connection);
     } else {
-      setState(() {
-        _error = email ? _SignInError.code : _SignInError.unavailable;
-      });
+      setState(() => _error = failure);
     }
   }
 
@@ -224,7 +277,9 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
       });
       _startResendWait();
     } else {
-      setState(() => _error = _SignInError.sendFailed);
+      final error = await _providerError(_SignInError.sendFailed);
+      if (!_isCurrentOperation(operation, controller)) return;
+      setState(() => _error = error);
     }
   });
 
@@ -248,7 +303,9 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
       _code.clear();
       _startResendWait();
     } else {
-      setState(() => _error = _SignInError.sendFailed);
+      final error = await _providerError(_SignInError.sendFailed);
+      if (!_isCurrentOperation(operation, controller)) return;
+      setState(() => _error = error);
     }
   });
 
@@ -265,7 +322,7 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
       code: code,
     );
     if (!_isCurrentOperation(operation, controller)) return;
-    _handleSignInResult(result, email: true);
+    _handleSignInResult(result, failure: _SignInError.code);
   });
 
   void _backToPreviousStep() {
@@ -338,6 +395,8 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
                   ? l10n.signInNoticeExpired
                   : null,
               error: _visibleError(l10n),
+              onWallet: _canUseWallet ? _useWallet : null,
+              walletFirst: _offerWallet,
               busy: waiting,
             )
           : _formPage(context, waiting, unavailable),
@@ -504,6 +563,10 @@ class _ProductSignInScreenState extends State<ProductSignInScreen> {
                       ),
                     ),
                   ),
+                ],
+                if (_offerWallet) ...[
+                  const SizedBox(height: 14),
+                  SignInWalletButton(onPressed: waiting ? null : _useWallet),
                 ],
                 const SizedBox(height: 24),
                 _AccountAction(

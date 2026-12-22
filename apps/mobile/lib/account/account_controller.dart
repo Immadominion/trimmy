@@ -205,6 +205,25 @@ class AccountController extends ChangeNotifier {
       _phase == AccountPhase.guest &&
       guestSessions is GuestSessionRecoveryPort;
   bool get canSignIn => _auth.state.status != PracticeAuthStatus.disabled;
+
+  /// Whether this phone can sign in with a Solana wallet of the user's own.
+  bool get canSignInWithWallet {
+    final auth = _auth;
+    return auth is WalletSignInAuth &&
+        (auth as WalletSignInAuth).walletSignInAvailable;
+  }
+
+  /// The signed-in account's wallet is an app the user already had, so that app
+  /// asks them to approve each order. Funding from another wallet, card funding
+  /// and wallet setup belong to provider accounts only.
+  bool get usesOwnWallet {
+    final auth = _auth;
+    return auth is WalletSignInAuth && (auth as WalletSignInAuth).usesOwnWallet;
+  }
+
+  /// The sign-in provider itself could not start on this phone.
+  bool get signInProviderFailed =>
+      _phase == AccountPhase.error && _errorCode == 'PRACTICE_AUTH_UNAVAILABLE';
   bool get walletSetupBusy => _walletSetupBusy;
   bool get canSetUpWallet =>
       !_disposed &&
@@ -266,6 +285,7 @@ class AccountController extends ChangeNotifier {
     final subject = _subject, account = _accountId, generation = _generation;
     if (subject == null ||
         account == null ||
+        usesOwnWallet ||
         !_portfolioIdentityCurrent(subject, account, generation)) {
       return false;
     }
@@ -378,7 +398,12 @@ class AccountController extends ChangeNotifier {
           wallet: wallet,
           transaction: transaction,
         )
-        .timeout(const Duration(seconds: 45));
+        // A wallet app waits for the user, who has until the price expires.
+        .timeout(
+          usesOwnWallet
+              ? expiresAt.difference(DateTime.now().toUtc())
+              : const Duration(seconds: 45),
+        );
     await plan.verifySigned(signed, wallet);
     if (!_portfolioIdentityCurrent(subject, account, generation) ||
         !DateTime.now().toUtc().isBefore(expiresAt)) {
@@ -799,6 +824,7 @@ class AccountController extends ChangeNotifier {
     _clearWalletPossession();
     final signer = _walletSigner;
     if (signer == null ||
+        usesOwnWallet ||
         !_portfolioIdentityCurrent(subject, account, generation)) {
       return;
     }
@@ -1050,14 +1076,16 @@ class AccountController extends ChangeNotifier {
       try {
         await guests.claimGuestDesk(bearer);
       } on GuestSessionException catch (error) {
-        // An existing account or an expired anonymous desk cannot be claimed.
+        // An existing account or a finished anonymous desk cannot be claimed.
         // In either case, keep the guest credential untouched and open the
         // verified account as a separate desk.
         switch (error.failure) {
           case GuestSessionFailure.accountAlreadySaved:
             preservedGuestDesk = true;
-          case GuestSessionFailure.expired:
-            // Expiry makes the anonymous desk unclaimable. Sign-in can still
+          case GuestSessionFailure.expired ||
+              GuestSessionFailure.revoked ||
+              GuestSessionFailure.alreadyClaimed:
+            // None of these can ever be claimed by this sign-in. It can still
             // open a separate saved account, while the old credential remains
             // untouched for explicit recovery policy or an explicit restart.
             preservedGuestDesk = true;
@@ -1258,6 +1286,33 @@ class AccountController extends ChangeNotifier {
   Future<PracticeSignInResult> signIn([
     PracticeOAuthProvider provider = PracticeOAuthProvider.x,
   ]) => _signIn(() => _auth.signInWithOAuth(provider));
+
+  /// Whether Trimmy's server answers. It tells a provider in trouble from a
+  /// phone that is offline.
+  Future<bool> serverReachable() async {
+    try {
+      final response = await _httpClient
+          .get(_baseUri.replace(path: '/health'))
+          .timeout(const Duration(seconds: 5));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The user chose to practise as a guest while the provider is down. Without
+  /// that choice nobody with an account is moved to a guest desk.
+  void continueAsGuest() {
+    if (!_disposed && signInProviderFailed) _showGuest();
+  }
+
+  /// Signs in with the user's own wallet, without the provider.
+  Future<PracticeSignInResult> signInWithWallet() => _signIn(() async {
+    final auth = _auth;
+    return auth is WalletSignInAuth
+        ? await (auth as WalletSignInAuth).signInWithWallet()
+        : PracticeSignInResult.unavailable;
+  });
 
   /// Requests a one-time email code. This changes no account or sync state.
   Future<PracticeEmailCodeResult> sendEmailCode(String email) async {

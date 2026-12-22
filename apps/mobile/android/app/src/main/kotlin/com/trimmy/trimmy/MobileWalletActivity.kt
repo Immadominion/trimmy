@@ -1,6 +1,8 @@
 package com.trimmy.trimmy
 
+import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import android.view.Gravity
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -11,6 +13,7 @@ import com.solana.mobilewalletadapter.clientlib.TransactionParams
 import com.solana.mobilewalletadapter.clientlib.TransactionResult
 import com.solana.mobilewalletadapter.clientlib.protocol.JsonRpc20Client
 import com.solana.mobilewalletadapter.common.ProtocolContract
+import com.solana.mobilewalletadapter.common.signin.SignInWithSolana
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
@@ -86,6 +89,67 @@ class MobileWalletActivity : ComponentActivity() {
                 }
                 finishSuccess(null)
             }
+            "signIn" -> {
+                val challenge = selected.challenge!!
+                val result = adapter.transact(sender, payload(challenge)) { auth ->
+                    if (!MobileWalletBridge.isCurrent(selected)) throw MobileWalletFailure("MOBILE_WALLET_SESSION_LOST")
+                    val signedIn = auth.signInResult
+                    val key = signedIn?.publicKey ?: auth.accounts.firstOrNull()?.publicKey
+                    if (key == null || key.size != 32) throw MobileWalletFailure("MOBILE_WALLET_UNAVAILABLE")
+                    if (auth.accounts.firstOrNull { it.publicKey.contentEquals(key) }
+                            ?.chains?.contains("solana:mainnet") == false) {
+                        throw MobileWalletFailure("MOBILE_WALLET_ACCOUNT_CHANGED")
+                    }
+                    val text = challenge.message(MobileWalletWire.encode(key)).encodeToByteArray()
+                    if (signedIn != null && signedIn.signedMessage.contentEquals(text) && signedIn.signature.size == 64) {
+                        key to signedIn.signature
+                    } else {
+                        // A wallet without its own sign-in, or one that words it
+                        // differently, is asked to sign exactly this text.
+                        val signed = signMessagesDetached(arrayOf(text), arrayOf(key)).messages.singleOrNull()
+                        val signature = signed?.signatures?.singleOrNull()
+                        if (signature == null || signature.size != 64 || !signed.message.contentEquals(text)) {
+                            throw MobileWalletFailure("MOBILE_WALLET_UNAVAILABLE")
+                        }
+                        key to signature
+                    }
+                }
+                when (result) {
+                    is TransactionResult.Success -> {
+                        val address = MobileWalletWire.encode(result.payload.first)
+                        if (!MobileWalletBridge.isCurrent(selected)) return
+                        MobileWalletBridge.connected(address)
+                        finishSuccess(mapOf("address" to address, "signature" to MobileWalletWire.encode(result.payload.second)))
+                    }
+                    is TransactionResult.NoWalletFound -> finishFailure("NO_WALLET")
+                    is TransactionResult.Failure -> handleFailure(selected, result.e)
+                }
+            }
+            "signTransaction" -> {
+                val result = adapter.transact(sender) { auth ->
+                    if (!MobileWalletBridge.isCurrent(selected)) throw MobileWalletFailure("MOBILE_WALLET_SESSION_LOST")
+                    val account = auth.accounts.firstOrNull {
+                        MobileWalletWire.encode(it.publicKey) == selected.address
+                    } ?: throw MobileWalletFailure("MOBILE_WALLET_ACCOUNT_CHANGED")
+                    if (account.chains?.contains("solana:mainnet") == false) {
+                        throw MobileWalletFailure("MOBILE_WALLET_ACCOUNT_CHANGED")
+                    }
+                    signTransactions(arrayOf(selected.wire!!)).signedPayloads
+                }
+                when (result) {
+                    is TransactionResult.Success -> {
+                        // Dart compares this byte for byte with what was reviewed.
+                        val signed = result.payload.singleOrNull()
+                        if (signed == null || signed.size !in 134..1232) {
+                            finishFailure("UNAVAILABLE")
+                            return
+                        }
+                        finishSuccess(mapOf("signedTransaction" to Base64.encodeToString(signed, Base64.NO_WRAP)))
+                    }
+                    is TransactionResult.NoWalletFound -> finishFailure("NO_WALLET")
+                    is TransactionResult.Failure -> handleFailure(selected, result.e)
+                }
+            }
             "signAndSend" -> {
                 val wire = selected.wire!!
                 val versioned = MobileWalletWire.validate(wire, selected.address!!)
@@ -136,11 +200,31 @@ class MobileWalletActivity : ComponentActivity() {
         }
     }
 
+    private fun payload(challenge: MobileWalletSignIn) = SignInWithSolana.Payload(
+        MobileWalletSignIn.DOMAIN,
+        null as String?,
+        MobileWalletSignIn.STATEMENT,
+        Uri.parse(MobileWalletSignIn.URI),
+        MobileWalletSignIn.VERSION,
+        MobileWalletSignIn.CHAIN,
+        challenge.nonce,
+        challenge.issuedAt,
+        challenge.expirationTime,
+        null,
+        null,
+        null,
+    )
+
     private fun handleFailure(selected: MobileWalletBridge.Request, error: Exception) {
         if (completed) return
         val causes = generateSequence(error as Throwable?) { it.cause }.take(8).toList()
         val refused = causes.filterIsInstance<JsonRpc20Client.JsonRpc20RemoteException>()
-            .any { it.code == ProtocolContract.ERROR_NOT_SIGNED }
+            .any {
+                it.code == ProtocolContract.ERROR_NOT_SIGNED ||
+                    // Declining the wallet's own sign-in or connect prompt.
+                    it.code == ProtocolContract.ERROR_AUTHORIZATION_FAILED &&
+                    (selected.method == "signIn" || selected.method == "signTransaction")
+            }
         val code = MobileWalletOutcome.failure(
             dispatched = selected.dispatched,
             refused = refused,

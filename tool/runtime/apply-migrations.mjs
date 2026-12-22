@@ -72,6 +72,7 @@ export const MIGRATION_DIGESTS = Object.freeze({
   '0038_reminder_preferences': '377fa4d651528fa7d28b3c71fb6eac3fdc6c8fe617ee495c03a424c030f06b8f',
   '0039_product_events': 'd9f9d7428029ce1879971621806fdcf430d1a8cbe992fd97e27ea1d594e71105',
   '0040_push_language': 'd09ac9ee8621e332442e353e2d45948dc0e8ba826b4d35db950081839721a88f',
+  '0041_wallet_sign_in': 'c2ad6dec9461169e55cc6f2f870e7bbc0313f538b30b9009143ea84dfcc75639',
 });
 
 /** One fixed lock so two deploys cannot migrate the same database at once. */

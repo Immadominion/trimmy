@@ -2,7 +2,7 @@ import {createRequire} from 'node:module';
 import {address, getAddressEncoder, isOffCurveAddress} from '@solana/kit';
 import {BoundedProviderRead} from './bounded-provider-read.js';
 import {isPracticeAppId, parsePracticeIdentity} from './practice-identity.js';
-import type {PracticeIdentity} from './practice-identity.js';
+import type {PracticeIdentity, PracticeIdentityProvider} from './practice-identity.js';
 
 export const PRIVY_NODE_SDK_VERSION = '0.34.0' as const;
 const privyApiUrl = 'https://api.privy.io';
@@ -43,12 +43,17 @@ export type PrivyEmbeddedSolanaWallet =
       verifiedAtUnixSeconds: number;
     }>;
 
+/** The accounts of one verified identity. A wallet account's own wallet takes the
+ * embedded wallet's place, so holdings, orders and transfers treat both alike. */
 export interface PrivyLinkedIdentityResolution {
-  readonly provider: 'privy';
+  readonly provider: PracticeIdentityProvider;
   readonly subject: string;
   readonly twitter: PrivyTwitterIdentity;
   readonly embeddedSolanaWallet: PrivyEmbeddedSolanaWallet;
 }
+
+export const isLinkedIdentityProvider = (value: unknown): value is PracticeIdentityProvider =>
+  value === 'privy' || value === 'wallet';
 
 export type PrivyLinkedIdentityErrorCode =
   | 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'

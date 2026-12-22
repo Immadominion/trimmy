@@ -40,10 +40,16 @@ export function tokenFirstLinkedIdentities(lookup?: LinkedIdentitySource, now: (
     return age >= 0 && age <= maxAgeSeconds ? links : undefined;
   };
   const unavailable = (): never => { throw new PrivyLinkedIdentityError('PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'); };
+  // A wallet account has one wallet, the one that signed in, and it cannot change.
+  // The provider knows nothing about it and is never asked.
+  const ownWallet = (identity: PracticeIdentity): PrivyLinkedIdentityResolution => {
+    const links = verifiedLinksOf(identity);
+    return links?.provider === 'wallet' && links.subject === identity.subject ? links : unavailable();
+  };
   return Object.freeze({
-    resolve: async (identity: PracticeIdentity) => stated(identity, ORDINARY_TOKEN_SECONDS) ??
+    resolve: async (identity: PracticeIdentity) => identity.provider === 'wallet' ? ownWallet(identity) : stated(identity, ORDINARY_TOKEN_SECONDS) ??
       (lookup === undefined ? unavailable() : lookup.resolve(identity)),
-    resolveFresh: async (identity: PracticeIdentity) => lookup !== undefined ? lookup.resolveFresh(identity)
+    resolveFresh: async (identity: PracticeIdentity) => identity.provider === 'wallet' ? ownWallet(identity) : lookup !== undefined ? lookup.resolveFresh(identity)
       : stated(identity, FRESH_TOKEN_SECONDS) ?? unavailable(),
   });
 }

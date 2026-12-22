@@ -7,6 +7,7 @@ import {PracticeAuthenticationUnavailable} from './practice-session-routes.js';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
 import {
   PrivyLinkedIdentityError,
+  isLinkedIdentityProvider,
   readPrivyLinkedIdentityResolver,
 } from './privy-linked-identities.js';
 import type {
@@ -159,7 +160,7 @@ function projectResolution(value: unknown, expectedSubject: string): Readonly<{
   const record = plainRecord(value);
   const xIdentity = record && projectXIdentity(ownData(record, 'twitter'));
   const embeddedSolanaWallet = record && projectEmbeddedWallet(ownData(record, 'embeddedSolanaWallet'));
-  if (!record || ownData(record, 'provider') !== 'privy' ||
+  if (!record || !isLinkedIdentityProvider(ownData(record, 'provider')) ||
       ownData(record, 'subject') !== expectedSubject || !xIdentity || !embeddedSolanaWallet) {
     throw new PrivyLinkedIdentityError('PRIVY_USER_RESPONSE_INVALID');
   }

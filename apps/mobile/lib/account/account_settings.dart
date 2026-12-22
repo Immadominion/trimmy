@@ -234,6 +234,7 @@ class _AccountSettingsState extends State<AccountSettings> {
             _error = "That code didn't work. Try again or send a new code.";
           case PracticeSignInResult.cancelled:
           case PracticeSignInResult.unavailable:
+          case PracticeSignInResult.noWallet:
             _error = 'Email sign-in is not available right now.';
         }
       });

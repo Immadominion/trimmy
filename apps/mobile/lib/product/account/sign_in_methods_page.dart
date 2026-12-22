@@ -21,6 +21,8 @@ class SignInMethodsPage extends StatelessWidget {
     required this.onGoogle,
     required this.onX,
     this.onApple,
+    this.onWallet,
+    this.walletFirst = false,
     this.title,
     this.caption,
     this.error,
@@ -35,6 +37,12 @@ class SignInMethodsPage extends StatelessWidget {
   final VoidCallback? onGoogle;
   final VoidCallback? onX;
   final VoidCallback? onApple;
+
+  /// Signs in with a wallet app on this phone. Null where that cannot work.
+  final VoidCallback? onWallet;
+
+  /// The other methods are in trouble: the wallet moves up, right under [error].
+  final bool walletFirst;
 
   /// Defaults to a "Welcome back." greeting in the app language.
   final String? title;
@@ -159,6 +167,12 @@ class SignInMethodsPage extends StatelessWidget {
                                   color: const Color(0xFFB73549),
                                 ),
                               ],
+                              if (onWallet != null && walletFirst) ...[
+                                const SizedBox(height: 16),
+                                SignInWalletButton(
+                                  onPressed: busy ? null : onWallet,
+                                ),
+                              ],
                               const SizedBox(height: 28),
                             ],
                           ),
@@ -233,6 +247,26 @@ class SignInMethodsPage extends StatelessWidget {
                                     ),
                                 ],
                               ),
+                              if (onWallet != null && !walletFirst) ...[
+                                const SizedBox(height: 12),
+                                TextButton(
+                                  key: const ValueKey('sign-in-wallet'),
+                                  onPressed: busy ? null : onWallet,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: _muted,
+                                    minimumSize: const Size(48, 48),
+                                    textStyle: const TextStyle(
+                                      fontFamily: 'Dejanire Sans',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    l10n.signInContinueWithWallet,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 16),
                             ],
                           ),
@@ -248,6 +282,38 @@ class SignInMethodsPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The way on when another sign-in method is in trouble.
+class SignInWalletButton extends StatelessWidget {
+  const SignInWalletButton({super.key, required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    key: const ValueKey('sign-in-wallet'),
+    onPressed: onPressed,
+    style: FilledButton.styleFrom(
+      backgroundColor: const Color(0xFFF1EDFD),
+      foregroundColor: _violet,
+      disabledBackgroundColor: const Color(0xFFECEBF1),
+      disabledForegroundColor: _muted,
+      minimumSize: const Size.fromHeight(54),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(22)),
+      textStyle: const TextStyle(
+        fontFamily: 'Dejanire Sans',
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    icon: const Icon(Icons.account_balance_wallet_rounded, size: 21),
+    label: Text(
+      context.l10n.signInContinueWithWallet,
+      textAlign: TextAlign.center,
+    ),
+  );
 }
 
 class _AccountMessage extends StatelessWidget {

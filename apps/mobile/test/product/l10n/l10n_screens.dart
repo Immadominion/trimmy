@@ -166,6 +166,29 @@ final l10nScreens = <L10nScreen>[
     (c) => ReviewWelcomeNotePage(onSkip: () {}, onContinue: () {}),
   ),
   L10nScreen(
+    'sign in, provider in trouble',
+    (c) => SignInMethodsPage(
+      onClose: () {},
+      onEmail: () {},
+      onGoogle: () {},
+      onX: () {},
+      onWallet: () {},
+      walletFirst: true,
+      error: c.l10n.signInErrorProviderTrouble,
+    ),
+  ),
+  L10nScreen(
+    'sign in, no wallet app',
+    (c) => SignInMethodsPage(
+      onClose: () {},
+      onEmail: () {},
+      onGoogle: () {},
+      onX: () {},
+      onWallet: () {},
+      error: c.l10n.signInErrorNoWallet,
+    ),
+  ),
+  L10nScreen(
     'sign-in methods',
     (c) => SignInMethodsPage(
       onClose: () {},
@@ -595,6 +618,8 @@ class _Reader implements AccountPortfolioReader {
 
 /// A signed-in account with a wallet holding USDC, SOL, Apple and NVIDIA.
 class _Account extends ChangeNotifier implements AccountController {
+  @override
+  bool get usesOwnWallet => false;
   _Account(this.portfolio);
   final AccountPortfolioRepository portfolio;
   @override
