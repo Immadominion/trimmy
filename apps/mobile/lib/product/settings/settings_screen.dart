@@ -330,6 +330,7 @@ class _ProductSettingsScreenState extends State<ProductSettingsScreen> {
         if (widget.onUsageChanged != null)
           _SettingsSwitchRow(
             key: const ValueKey('settings-usage'),
+            iconFile: 'market-sort.png',
             title: l10n.settingsUsage,
             subtitle: l10n.settingsUsageDetail,
             value: widget.usageEnabled,
@@ -798,7 +799,7 @@ class _SettingsRow extends StatelessWidget {
       enabled: onTap != null,
       leading: icon == null
           ? null
-          : ProductMotionIcon(file: _iconAsset(icon!), active: onTap != null),
+          : _settingsIcon(icon!, active: onTap != null),
       title: Text(
         title,
         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -907,7 +908,7 @@ class _SettingsStatusRow extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
     minTileHeight: 68,
-    leading: ProductMotionIcon(file: _iconAsset(icon)),
+    leading: _settingsIcon(icon),
     title: Text(
       title,
       style: Theme.of(
@@ -1007,7 +1008,19 @@ String _shortAddress(String address) {
   return '${address.substring(0, 6)}...${address.substring(address.length - 6)}';
 }
 
-String _iconAsset(IconData icon) => switch (icon) {
+/// The row's own picture, or the plain symbol where no picture fits it.
+Widget _settingsIcon(IconData icon, {bool active = true}) {
+  final file = _iconAsset(icon);
+  return file == null
+      ? SizedBox.square(
+          dimension: 28,
+          child: Icon(icon, size: 25, color: ProductColor.ink),
+        )
+      : ProductMotionIcon(file: file, active: active);
+}
+
+String? _iconAsset(IconData icon) => switch (icon) {
+  Icons.notifications_outlined => 'asset-bell.png',
   Icons.login_rounded => 'settings-lock.png',
   Icons.person_outline_rounded ||
   Icons.face_rounded ||
@@ -1018,10 +1031,7 @@ String _iconAsset(IconData icon) => switch (icon) {
   Icons.chat_bubble_outline_rounded ||
   Icons.help_outline_rounded => 'career-comments.png',
   Icons.description_outlined => 'goal-book-animated.png',
-  Icons.download_rounded ||
-  Icons.wallet_outlined ||
-  Icons.account_balance_wallet_outlined => 'nav-plumpy-desk.png',
-  _ => 'settings-gear.png',
+  _ => null,
 };
 SnackBar _settingsNotice(BuildContext context, String message) => SnackBar(
   duration: const Duration(seconds: 4),

@@ -95,7 +95,16 @@ class ProductShellState extends State<ProductShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+    // Back from another tab returns to the desk; from the desk it leaves.
+    canPop: _tab == ProductTab.desk,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) select(ProductTab.desk);
+    },
+    child: _shell(context),
+  );
+
+  Widget _shell(BuildContext context) {
     final pages = [widget.desk, widget.market, widget.floor, widget.profile];
     // The outer controller is the open tab's, so a tap on the iOS status
     // bar scrolls that tab only.
@@ -165,13 +174,16 @@ class ProductShellState extends State<ProductShell> {
         !MediaQuery.disableAnimationsOf(context) &&
         !MediaQuery.accessibleNavigationOf(context);
     final iconFile = tab == ProductTab.market ? 'market-shop' : asset;
-    final icon = Image.asset(
-      'assets/images/ui_review/icons8/nav-plumpy-$iconFile.${gif ? 'gif' : 'png'}',
-      key: ValueKey('nav-$asset-${gif ? 'animated' : 'still'}'),
-      width: 30,
-      height: 30,
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.high,
+    final icon = ColorFiltered(
+      colorFilter: _tint(selected ? ProductColor.violet : ProductColor.ink),
+      child: Image.asset(
+        'assets/images/ui_review/icons8/nav-plumpy-$iconFile.${gif ? 'gif' : 'png'}',
+        key: ValueKey('nav-$asset-${gif ? 'animated' : 'still'}'),
+        width: 30,
+        height: 30,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.high,
+      ),
     );
     return Expanded(
       child: Semantics(
@@ -229,3 +241,12 @@ class ProductShellState extends State<ProductShell> {
     );
   }
 }
+
+/// Redraws the two-tone black icons in [color], keeping their lighter shade
+/// and transparency.
+ColorFilter _tint(Color color) => ColorFilter.matrix([
+  1 - color.r, 0, 0, 0, color.r * 255, //
+  0, 1 - color.g, 0, 0, color.g * 255, //
+  0, 0, 1 - color.b, 0, color.b * 255, //
+  0, 0, 0, 1, 0,
+]);

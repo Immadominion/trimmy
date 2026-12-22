@@ -35,15 +35,15 @@ String signedPercent(double value, [AppFormats? formats]) {
   return f.percent('${value > 0 ? '+' : ''}${value.toStringAsFixed(2)}');
 }
 
-/// A share price: two places from $100, three below ("$9.125"), ungrouped
-/// as the English app has always shown it, in [formats]' language (English
-/// when omitted).
+/// A share price: two places from $100, three below ("$9.125"), with
+/// thousands grouped ("$1,222.29"), in [formats]' language (English when
+/// omitted).
 String shortPrice(double? value, [AppFormats? formats]) {
   final f = formats ?? AppFormats.english;
   if (value == null || !value.isFinite) {
     return f.messages.marketPriceUnavailable;
   }
-  return f.usd(value.toStringAsFixed(value >= 100 ? 2 : 3));
+  return f.usdFixed(value, value >= 100 ? 2 : 3);
 }
 
 class MarketPrimaryButton extends StatelessWidget {
@@ -82,6 +82,7 @@ class MarketPrimaryButton extends StatelessWidget {
             disabledForegroundColor: MarketPalette.muted,
             shape: marketSquircle(19),
             textStyle: const TextStyle(
+              fontFamily: 'Dejanire Sans',
               fontSize: 16,
               fontWeight: FontWeight.w800,
             ),
@@ -271,6 +272,10 @@ class CompanyLogo extends StatelessWidget {
                     : Image.network(
                         logoUrl!,
                         fit: BoxFit.cover,
+                        // The initial (or bundled logo) stands in until the
+                        // download draws, so the tile is never blank.
+                        frameBuilder: (_, child, frame, ready) =>
+                            ready || frame != null ? child : fallback,
                         errorBuilder: (_, _, _) => fallback,
                       ),
               ),

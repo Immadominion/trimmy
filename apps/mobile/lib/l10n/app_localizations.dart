@@ -1113,7 +1113,7 @@ abstract class AppLocalizations {
   /// Section title above the amount picker on the first trade page; the player chooses how many dollars of practice money to invest.
   ///
   /// In en, this message translates to:
-  /// **'Select price'**
+  /// **'Choose an amount'**
   String get firstTradeAmountTitle;
 
   /// Guide bubble above the amount picker: the money is practice money, so it costs nothing.

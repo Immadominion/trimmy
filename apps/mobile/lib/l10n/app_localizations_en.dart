@@ -591,7 +591,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'A share is a small piece of a company. Pick one.';
 
   @override
-  String get firstTradeAmountTitle => 'Select price';
+  String get firstTradeAmountTitle => 'Choose an amount';
 
   @override
   String get firstTradeAmountGuide => 'Pick an amount to try. It’s free.';

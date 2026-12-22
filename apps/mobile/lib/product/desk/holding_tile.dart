@@ -62,6 +62,7 @@ class HoldingTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Flexible(
+                  fit: FlexFit.tight,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [

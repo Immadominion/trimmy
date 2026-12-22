@@ -229,7 +229,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('Pick a company.'), findsOneWidget);
-    expect(find.text('Select price'), findsOneWidget);
+    expect(find.text('Choose an amount'), findsOneWidget);
     expect(find.textContaining('paper desk is unavailable'), findsOneWidget);
     expect(find.textContaining("Here's 10,000 paper"), findsNothing);
     expect(find.byKey(const ValueKey('cast-portrait-sal')), findsNothing);

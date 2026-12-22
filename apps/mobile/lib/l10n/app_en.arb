@@ -740,7 +740,7 @@
   "@firstTradeCompanyGuide": {
     "description": "The guide bubble explaining what a share is, for someone who has never bought one."
   },
-  "firstTradeAmountTitle": "Select price",
+  "firstTradeAmountTitle": "Choose an amount",
   "@firstTradeAmountTitle": {
     "description": "Section title above the amount picker on the first trade page; the player chooses how many dollars of practice money to invest."
   },

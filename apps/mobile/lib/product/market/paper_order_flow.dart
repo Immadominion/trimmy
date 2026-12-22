@@ -1133,7 +1133,10 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
               controller: _reason,
               readOnly: _pendingReason != null,
               maxLength: 180,
-              maxLines: 1,
+              // Grows with the reason; the keyboard keeps its Done key.
+              minLines: 1,
+              maxLines: 3,
+              keyboardType: TextInputType.text,
               textCapitalization: TextCapitalization.sentences,
               textInputAction: TextInputAction.done,
               // Room for the Save button below the field above the keyboard.

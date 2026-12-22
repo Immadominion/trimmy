@@ -539,7 +539,10 @@ class _CompanyStockPageState extends State<CompanyStockPage> {
               null) ...[
             DirectionLabel(
               _snapshot?.changePercent24h ?? _company.dayChangePercent,
-              textStyle: const TextStyle(fontSize: 15),
+              textStyle: const TextStyle(
+                fontFamily: 'Dejanire Sans',
+                fontSize: 15,
+              ),
             ),
             Text(
               context.l10n.stockPast24h,

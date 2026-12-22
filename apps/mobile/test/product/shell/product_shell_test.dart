@@ -37,6 +37,28 @@ void main() {
     expect(find.text('Count 1'), findsOneWidget);
   });
 
+  testWidgets('back returns to the desk before it leaves the app', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: productTheme(),
+        home: const ProductShell(
+          initialTab: ProductTab.market,
+          desk: Text('Desk body'),
+          market: Text('Market body'),
+          floor: Text('Floor body'),
+          profile: Text('Profile body'),
+        ),
+      ),
+    );
+    expect(find.text('Market body'), findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Desk body'), findsOneWidget);
+    expect(find.text('Market body'), findsNothing);
+  });
+
   testWidgets('tapping the open tab again scrolls only that tab to the start', (
     tester,
   ) async {
