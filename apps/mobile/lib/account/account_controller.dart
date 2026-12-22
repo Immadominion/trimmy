@@ -1076,14 +1076,16 @@ class AccountController extends ChangeNotifier {
       try {
         await guests.claimGuestDesk(bearer);
       } on GuestSessionException catch (error) {
-        // An existing account or an expired anonymous desk cannot be claimed.
+        // An existing account or a finished anonymous desk cannot be claimed.
         // In either case, keep the guest credential untouched and open the
         // verified account as a separate desk.
         switch (error.failure) {
           case GuestSessionFailure.accountAlreadySaved:
             preservedGuestDesk = true;
-          case GuestSessionFailure.expired:
-            // Expiry makes the anonymous desk unclaimable. Sign-in can still
+          case GuestSessionFailure.expired ||
+              GuestSessionFailure.revoked ||
+              GuestSessionFailure.alreadyClaimed:
+            // None of these can ever be claimed by this sign-in. It can still
             // open a separate saved account, while the old credential remains
             // untouched for explicit recovery policy or an explicit restart.
             preservedGuestDesk = true;

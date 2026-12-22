@@ -254,7 +254,11 @@ class WalletFallbackAuth
   /// phone. The provider may be down at that moment and still hold an older
   /// account, so the promise is kept here, across restarts, until the provider
   /// opens with nobody signed in.
-  bool _providerSignOutOwed = false, _providerCameBack = false;
+  bool _providerSignOutOwed = false;
+
+  /// Once this run has asked for a sign-out, the provider saying nobody is
+  /// signed in only repeats that request. The next start is the proof.
+  bool _providerSignOutAsked = false;
   bool _signingIn = false, _signing = false, _closed = false;
   int _generation = 0;
 
@@ -278,8 +282,7 @@ class WalletFallbackAuth
         _providerSignOutOwed &&
         !_providerSigningIn &&
         provider.status == PracticeAuthStatus.signedIn) {
-      _providerCameBack = true;
-      unawaited(_provider.signOut().catchError((Object _) {}));
+      unawaited(_endProvider());
       provider = const PracticeAuthState.signedOut();
     }
     final next = session != null
@@ -299,11 +302,11 @@ class WalletFallbackAuth
     if (_closed) return;
     WalletSession? stored;
     try {
-      _providerSignOutOwed = await _store.providerSignOutOwed();
       stored = await _store.read();
     } catch (_) {
       // Unreadable storage holds no usable session.
     }
+    if (_wallet.available) _providerSignOutOwed |= await _signOutOwed();
     if (_closed) return;
     // After the read above, so an owed sign-out is known before the first event.
     _subscription = _provider.changes.listen((_) => _publish());
@@ -327,18 +330,43 @@ class WalletFallbackAuth
     }
     _publish();
     if (_providerSignOutOwed &&
-        !_providerCameBack &&
+        !_providerSignOutAsked &&
         _provider.state.status == PracticeAuthStatus.signedOut) {
       await _oweProviderSignOut(false);
     }
   }
 
-  Future<void> _oweProviderSignOut(bool owed) async {
+  /// Unknown counts as owed: signing in again is a smaller harm than opening
+  /// an account somebody signed out of.
+  Future<bool> _signOutOwed() async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await _store.providerSignOutOwed();
+      } catch (_) {
+        // Phone storage can fail once while the phone is still starting.
+      }
+    }
+    return true;
+  }
+
+  /// Whether it was saved. If not, it still holds until the app closes.
+  Future<bool> _oweProviderSignOut(bool owed) async {
     _providerSignOutOwed = owed;
     try {
       await _store.setProviderSignOutOwed(owed);
+      return true;
     } catch (_) {
-      // Still kept until the app closes.
+      return false;
+    }
+  }
+
+  Future<bool> _endProvider() async {
+    _providerSignOutAsked = true;
+    try {
+      await _provider.signOut();
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -414,11 +442,16 @@ class WalletFallbackAuth
     if (_signingIn || _providerSigningIn) {
       return PracticeSignInResult.unavailable;
     }
-    if (!await _providerAnswers()) return PracticeSignInResult.failed;
-    // An older account the provider still held is out before a new one is in.
-    _publish();
     _providerSigningIn = true;
     try {
+      if (!await _providerAnswers()) return PracticeSignInResult.failed;
+      // The provider answers "signed in" at once for an account it still holds,
+      // so one that was signed out of has to be gone before a new attempt.
+      if (_providerSignOutOwed &&
+          _provider.state.status == PracticeAuthStatus.signedIn &&
+          !await _endProvider()) {
+        return PracticeSignInResult.failed;
+      }
       final result = await attempt();
       final session = _session;
       if (result == PracticeSignInResult.signedIn) {
@@ -481,10 +514,15 @@ class WalletFallbackAuth
     _session = null;
     final noted = _oweProviderSignOut(true);
     unawaited(_provider.initialize().catchError((Object _) {}));
-    unawaited(_provider.signOut().catchError((Object _) {}));
+    final ended = _endProvider();
     _publish();
-    await noted;
     await _forget(session);
+    // The provider may take forever, so it is waited for only when nothing
+    // else would remember this.
+    if (!await noted &&
+        !await ended.timeout(_providerWait, onTimeout: () => false)) {
+      throw const PracticeAuthException('PRACTICE_SIGN_OUT_FAILED');
+    }
   }
 
   @override

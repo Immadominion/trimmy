@@ -481,6 +481,45 @@ void main() {
   );
 
   test(
+    'a desk the server wiped counts as expired, a refused sign-in does not',
+    () async {
+      for (final (code, failure) in [
+        ('GUEST_SESSION_UNAUTHENTICATED', GuestSessionFailure.expired),
+        ('GUEST_CLAIM_UNAUTHENTICATED', GuestSessionFailure.rejected),
+      ]) {
+        final store = _Store()..value = _credential();
+        final controller = GuestSessionController(
+          store: store,
+          now: () => _now,
+          client: HttpGuestSessionClient(
+            client: MockClient(
+              (_) async => http.Response(
+                jsonEncode({
+                  'error': {'code': code, 'message': 'no', 'requestId': 'r'},
+                }),
+                401,
+                headers: {'content-type': 'application/json'},
+              ),
+            ),
+            baseUri: Uri.parse('https://api.trimmy.test'),
+          ),
+        );
+        await expectLater(
+          controller.claimGuestDesk('token'),
+          throwsA(
+            isA<GuestSessionException>().having(
+              (error) => error.failure,
+              'failure',
+              failure,
+            ),
+          ),
+        );
+        expect(store.value?.guestId, _guestId, reason: code);
+      }
+    },
+  );
+
+  test(
     'an expired stored desk is preserved and never silently replaced',
     () async {
       final store = _Store()

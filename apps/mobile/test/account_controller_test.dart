@@ -567,11 +567,38 @@ void main() {
     },
   );
 
+  const neverClaimable = {
+    GuestSessionFailure.accountAlreadySaved,
+    GuestSessionFailure.expired,
+    GuestSessionFailure.revoked,
+    GuestSessionFailure.alreadyClaimed,
+  };
+
+  test(
+    'a guest desk that can never be claimed does not lock anyone out',
+    () async {
+      for (final failure in neverClaimable) {
+        final guests = _GuestSessions()
+          ..claimOverride = (_) async => throw GuestSessionException(failure);
+        final h = _Harness(guestSessions: guests);
+
+        await h.controller.initialize();
+        expect(h.controller.phase, AccountPhase.active, reason: failure.name);
+        expect(h.controller.accountId, _a, reason: failure.name);
+        expect(
+          h.controller.hasPreservedGuestDesk,
+          isTrue,
+          reason: failure.name,
+        );
+
+        await h.close();
+      }
+    },
+  );
+
   test('all other guest claim failures still block account opening', () async {
     for (final failure in GuestSessionFailure.values.where(
-      (value) =>
-          value != GuestSessionFailure.accountAlreadySaved &&
-          value != GuestSessionFailure.expired,
+      (value) => !neverClaimable.contains(value),
     )) {
       final guests = _GuestSessions()
         ..claimOverride = (_) async => throw GuestSessionException(failure);

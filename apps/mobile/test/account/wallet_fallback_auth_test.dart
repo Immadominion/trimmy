@@ -55,6 +55,10 @@ class Provider
   }
 
   Future<PracticeSignInResult> _login() async {
+    // Like the real one: an account it still holds needs no new sign-in.
+    if (state.status == PracticeAuthStatus.signedIn) {
+      return PracticeSignInResult.signedIn;
+    }
     calls.add('signIn');
     if (result == PracticeSignInResult.signedIn) {
       emit(const PracticeAuthState.signedIn(privy));
@@ -164,6 +168,17 @@ class Store implements WalletSessionStore {
   Store([this.session]);
   WalletSession? session;
   bool broken = false, owed = false;
+
+  /// Fails this many reads or writes of the owed sign-out.
+  int owedFailures = 0;
+  void _checkOwed() {
+    _check();
+    if (owedFailures > 0) {
+      owedFailures--;
+      throw StateError('storage');
+    }
+  }
+
   void _check() {
     if (broken) throw StateError('storage');
   }
@@ -188,13 +203,13 @@ class Store implements WalletSessionStore {
 
   @override
   Future<bool> providerSignOutOwed() async {
-    _check();
+    _checkOwed();
     return owed;
   }
 
   @override
   Future<void> setProviderSignOutOwed(bool value) async {
-    _check();
+    _checkOwed();
     owed = value;
   }
 }
@@ -590,6 +605,80 @@ void main() {
       provider.emit(const PracticeAuthState.signedIn(privy));
       expect(auth.state, const PracticeAuthState.signedOut());
       expect(provider.calls, contains('signOut'));
+    });
+
+    test('is not forgotten by a sign-out during the start itself', () async {
+      final slow = Completer<void>();
+      provider.start = () => slow.future;
+      build();
+      final starting = auth.initialize();
+      await pumpEventQueue();
+      expect(await auth.signInWithWallet(), PracticeSignInResult.signedIn);
+      await auth.signOut();
+      slow.complete();
+      await starting;
+      expect(provider.state.status, PracticeAuthStatus.signedOut);
+      expect(store.owed, isTrue, reason: 'it only repeats what it was told');
+    });
+
+    test(
+      'is not undone by a provider button in a new wallet account',
+      () async {
+        await signOutWhileDown();
+        build();
+        await auth.initialize();
+        store.owed = true;
+        provider = Provider()..start = () => Completer<void>().future;
+        build(const Duration(milliseconds: 20));
+        await auth.initialize();
+        await auth.signInWithWallet();
+        provider.start = () async {};
+        provider.emit(const PracticeAuthState.signedIn(privy));
+
+        provider.signOutFails = true;
+        expect(
+          await auth.signInWithOAuth(PracticeOAuthProvider.google),
+          PracticeSignInResult.failed,
+        );
+        expect(auth.state.subject, 'solana:$mine');
+
+        provider
+          ..signOutFails = false
+          ..emit(const PracticeAuthState.signedIn(privy))
+          ..result = PracticeSignInResult.cancelled;
+        expect(
+          await auth.signInWithOAuth(PracticeOAuthProvider.google),
+          PracticeSignInResult.cancelled,
+          reason: 'a real sign-in ran, not a silent return to the old account',
+        );
+        expect(auth.state.subject, 'solana:$mine');
+        expect(store.owed, isTrue);
+      },
+    );
+
+    test('counts as owed when the phone cannot say', () async {
+      holdsAlice();
+      store.owedFailures = 1;
+      build();
+      await auth.initialize();
+      expect(auth.state, const PracticeAuthState.signedIn(privy));
+
+      provider = Provider();
+      holdsAlice();
+      store.owedFailures = 2;
+      build();
+      await auth.initialize();
+      expect(auth.state, const PracticeAuthState.signedOut());
+    });
+
+    test('that nothing recorded is reported', () async {
+      build();
+      await auth.initialize();
+      await auth.signInWithWallet();
+      provider.signOutFails = true;
+      store.owedFailures = 1;
+      await expectLater(auth.signOut(), throwsA(isA<PracticeAuthException>()));
+      expect(auth.state, const PracticeAuthState.signedOut());
     });
 
     test('does not touch an account signed in to afterwards', () async {

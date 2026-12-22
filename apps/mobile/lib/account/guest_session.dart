@@ -622,6 +622,9 @@ GuestSessionFailure _failure(int status, Object? value) {
     if (error['code'] case final String candidate) code = candidate;
   }
   return switch (code) {
+    // Clean-up wipes the credential of a long expired desk, so the server
+    // stops knowing it at all.
+    'GUEST_SESSION_UNAUTHENTICATED' ||
     'GUEST_SESSION_EXPIRED' => GuestSessionFailure.expired,
     'GUEST_SESSION_REVOKED' => GuestSessionFailure.revoked,
     'GUEST_SESSION_RATE_LIMITED' => GuestSessionFailure.rateLimited,
