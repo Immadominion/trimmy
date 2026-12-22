@@ -18,6 +18,11 @@
   <a href="docs/DEVELOPMENT.md"><strong>Run it locally</strong></a>
 </p>
 
+<p align="center">
+  <strong>$TRIMMY on Solana:</strong> <code>7yQ9X5YRur49ZB6Hq4iPxdGt1qXqRdnwrReRj93Bpump</code><br />
+  <sub>Community token that supports Trimmy's development. You don't need it to play, and it isn't a stock or a share in Trimmy.</sub>
+</p>
+
 ## Your first day
 
 Buying a stock is getting easier. Knowing **what to buy, and why**, is still the hard part.
