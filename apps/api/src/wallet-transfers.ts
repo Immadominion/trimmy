@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { BoundedSolanaRpc } from './solana-rpc-client.js';
 import type { ExistingPracticeAccountAuthentication } from './practice-session-routes.js';
 import type { PracticeIdentity } from './practice-identity.js';
+import { PrivyLinkedIdentityError } from './privy-linked-identities.js';
 import type { PrivyLinkedIdentityResolution } from './privy-linked-identities.js';
 import type {WalletTransferStore, StoredTransfer} from './wallet-transfer-store.js';
 import { findStockTradingAssetByMint } from './stock-trading-catalog.js';
@@ -487,7 +488,8 @@ export interface WalletTransferAdapters {
   /** Separate rollout, off by default. Requires a persistent receipt key. */
   readonly fundingEnabled?: boolean;
   authenticate(request: FastifyRequest): Promise<ExistingPracticeAccountAuthentication | null>;
-  identities: {resolveFresh(identity: PracticeIdentity): Promise<PrivyLinkedIdentityResolution>};
+  identities: {resolve(identity: PracticeIdentity): Promise<PrivyLinkedIdentityResolution>;
+    resolveFresh(identity: PracticeIdentity): Promise<PrivyLinkedIdentityResolution>};
   service: WalletTransfers;
 }
 
@@ -528,11 +530,13 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
       if (!account) return reply.code(401).send({code: 'ACCOUNT_REQUIRED'});
       if (request.routeOptions.url === WALLET_FUNDING_ROUTES.preview) fundingBudget(account.userId, 'preview');
       if (request.routeOptions.url === WALLET_FUNDING_ROUTES.status) fundingBudget(account.userId, 'status');
-      const identity = await adapters.identities.resolveFresh(account.identity);
+      // Money only moves after a fresh wallet check. Repeated status reads share a recent one.
+      const identity = financial ? await adapters.identities.resolveFresh(account.identity) : await adapters.identities.resolve(account.identity);
       if (identity.subject !== account.identity.subject || identity.embeddedSolanaWallet.status !== 'candidate') return fail('WALLET_REQUIRED');
       return await operation(account.userId, identity.embeddedSolanaWallet.address);
     } catch (error) {
-      const raw = error instanceof WalletTransferError ? error.code : error instanceof Error && ['TRANSFER_PENDING','REVIEW_EXPIRED','INVALID_REVIEW','ACCOUNT_REQUIRED'].includes(error.message) ? error.message : 'TRANSFER_UNAVAILABLE';
+      const raw = error instanceof WalletTransferError ? error.code : error instanceof Error && ['TRANSFER_PENDING','REVIEW_EXPIRED','INVALID_REVIEW','ACCOUNT_REQUIRED'].includes(error.message) ? error.message
+        : error instanceof PrivyLinkedIdentityError && error.code === 'PRIVY_USER_RATE_LIMITED' ? 'TRANSFER_BUSY' : 'TRANSFER_UNAVAILABLE';
       const code = KNOWN.has(raw) ? raw : 'TRANSFER_UNAVAILABLE';
       // Codes only: never an address, an amount or a transaction.
       request.log.warn({transferFailure: code}, 'Wallet transfer request failed');

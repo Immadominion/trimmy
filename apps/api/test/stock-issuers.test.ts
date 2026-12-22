@@ -84,7 +84,7 @@ test('accepted terms proceed to the reviewed route request', async () => {
       if (new URL(String(rawUrl)).pathname.endsWith('/order')) {orderRequests++; return Response.json({error: 'Failed to get quotes'}, {status: 400});}
       const request = JSON.parse(String(options?.body));
       const result = request.method === 'getGenesisHash' ? '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
-        : request.method === 'getBlockHeight' ? 100 : {context: {slot: 501}, value: 9_435_303};
+        : request.method === 'getBlockHeight' ? 100 : {context: {slot: 501}, value: 19_435_303};
       return Response.json({jsonrpc: '2.0', id: 1, result});
     };
     const service = new LiveStockOrders({rpcUrl: 'https://rpc.example', store: noStore, fetch: fake as typeof fetch});

@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import { address, getAddressDecoder, getBase58Decoder, getTransactionDecoder, getTransactionEncoder } from '@solana/kit';
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from '@solana-program/token';
 import { WalletTransfers, USDC_MINT, registerWalletTransferRoutes, verifySignedTransfer } from '../src/wallet-transfers.js';
+import {PrivyLinkedIdentityError} from '../src/privy-linked-identities.js';
 
 const SYSTEM = '11111111111111111111111111111111';
 function keypair(): {wallet: string; key: KeyObject} {
@@ -132,12 +133,13 @@ describe('wallet transfer routes', () => {
   it('require an account, respect the live switch and validate input', async () => {
     const me = keypair();
     const service = new WalletTransfers({store: new MemoryTransferStore(),rpcUrl: 'https://rpc.example', fetch: chain({}).fetch});
+    const identity = async () => ({subject: 'did:privy:x', embeddedSolanaWallet: {status: 'candidate', address: me.wallet}}) as never;
     const build = (account: boolean, enabled = true) => {
       // The app's own validation: unknown fields are refused, not dropped.
       const app = Fastify({ajv: {customOptions: {removeAdditional: false, coerceTypes: false, useDefaults: false}}});
       registerWalletTransferRoutes(app, {executionEnabled: enabled, service,
         authenticate: async () => account ? {userId: 'u1', identity: {subject: 'did:privy:x'}} as never : null,
-        identities: {resolveFresh: async () => ({subject: 'did:privy:x', embeddedSolanaWallet: {status: 'candidate', address: me.wallet}}) as never}});
+        identities: {resolve: identity, resolveFresh: identity}});
       return app;
     };
     const body = {asset: 'USDC', destination: keypair().wallet, amountRaw: '1000000'};
@@ -148,6 +150,25 @@ describe('wallet transfer routes', () => {
     assert.equal((await build(true).inject({method: 'POST', url: '/v1/wallet/transfers/preview', payload: {...body, extra: 1}})).statusCode, 400);
     const self = await build(true).inject({method: 'POST', url: '/v1/wallet/transfers/preview', payload: {...body, destination: me.wallet}});
     assert.deepEqual([self.statusCode, self.json()], [409, {code: 'DESTINATION_SELF'}]);
+  });
+
+  it('check the wallet afresh before money moves, share a recent check for status, and read a spent budget as busy', async () => {
+    const me = keypair();
+    let fresh = 0, shared = 0;
+    const app = Fastify();
+    registerWalletTransferRoutes(app, {executionEnabled: true,
+      service: new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', fetch: chain({}).fetch}),
+      authenticate: async () => ({userId: 'u1', identity: {subject: 'did:privy:x'}}) as never,
+      identities: {
+        resolve: async () => { shared++; return {subject: 'did:privy:x', embeddedSolanaWallet: {status: 'candidate', address: me.wallet}} as never; },
+        resolveFresh: async () => { fresh++; throw new PrivyLinkedIdentityError('PRIVY_USER_RATE_LIMITED'); }}});
+    try {
+      const recovery = await app.inject('/v1/wallet/transfers/recovery');
+      assert.deepEqual([recovery.statusCode, recovery.json(), shared, fresh], [200, {transfer: null}, 1, 0]);
+      const preview = await app.inject({method: 'POST', url: '/v1/wallet/transfers/preview',
+        payload: {asset: 'USDC', destination: keypair().wallet, amountRaw: '1000000'}});
+      assert.deepEqual([preview.statusCode, preview.json(), preview.headers['retry-after'], shared, fresh], [429, {code: 'TRANSFER_BUSY'}, '3', 1, 1]);
+    } finally { await app.close(); }
   });
 });
 

@@ -12,6 +12,7 @@ import {STOCK_ISSUERS} from '../src/stock-issuers.js';
 const terms=(asset:StockTradingAsset)=>({issuerId:asset.issuerId,version:STOCK_ISSUERS[asset.issuerId].disclosure.attestation.version});
 import {LiveStockOrders,verifyReviewedSignature,registerLiveStockRoutes,orderFill} from '../src/live-stock-orders.js';
 import type {LiveOrder,LiveOrderStore,LiveStockAdapters} from '../src/live-stock-orders.js';
+import {PrivyLinkedIdentityError} from '../src/privy-linked-identities.js';
 import type {ReviewedStockOrderIntent} from '../src/stock-order-review.js';
 import {StockMarketStates} from '../src/stock-market-state.js';
 import type {OndoMarketStatusReader} from '../src/ondo-market-status.js';
@@ -155,7 +156,7 @@ test('a fresh preview refuses malformed or regressing confirmed balance context 
    const request=JSON.parse(String(options?.body));
    if(request.method==='getBalance')assert.deepEqual(request.params,[f.order.wallet,{commitment:'confirmed',minContextSlot:501}]);
    const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':
-    request.method==='getBlockHeight'?100:{context:{slot},value:9_435_303};
+    request.method==='getBlockHeight'?100:{context:{slot},value:19_435_303};
    return Response.json({jsonrpc:'2.0',id:1,result});
   };
   const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store,fetch:fake});
@@ -185,7 +186,7 @@ test('live preview requests each selected stock in both directions and reports n
    }
    const request=JSON.parse(String(options?.body));
    assert.ok(['getGenesisHash','getBlockHeight','getBalance'].includes(request.method));
-   const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':request.method==='getBlockHeight'?100:{context:{slot:501},value:9_435_303};
+   const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':request.method==='getBlockHeight'?100:{context:{slot:501},value:19_435_303};
    return Response.json({jsonrpc:'2.0',id:1,result});
   };
   const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store,fetch:fake as typeof fetch});
@@ -208,7 +209,7 @@ test('orders ask Jupiter for the Trimmy fee on every route, and for none when it
     return Response.json({error:'Failed to get quotes'},{status:400});
    }
    const request=JSON.parse(String(options?.body));
-   const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':request.method==='getBlockHeight'?100:{context:{slot:501},value:9_435_303};
+   const result=request.method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':request.method==='getBlockHeight'?100:{context:{slot:501},value:19_435_303};
    return Response.json({jsonrpc:'2.0',id:1,result});
   };
   const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store,fetch:fake as typeof fetch,...(fee?{fee}:{})});
@@ -406,4 +407,39 @@ test('pending orders do not expire at a provider cutoff while the blockhash rema
   assert.equal(resolutions,valid && value===false?1:0);
   assert.equal(historyReads,valid && value===false?2:1,'expiry requires a fresh history lookup after invalidity');
  }
+});
+
+test('a small order with too little SOL to be quoted asks for SOL, not another amount',async()=>{
+ const wallet=fixture().order.wallet;const asset=STOCK_TRADING_ASSETS[0]!;
+ for(const [balance,code] of [[2_000_000,'ADD_SOL'],[9_999_999,'ADD_SOL'],[10_000_000,'NO_ROUTE']] as const) {
+  const store={read:async()=>null,create:async()=>{throw Error('unexpected');}} as unknown as LiveOrderStore;
+  const service=new LiveStockOrders({rpcUrl:'https://rpc.example',store,fetch:async(rawUrl,options)=>{
+   if(String(rawUrl).includes('/order'))return Response.json({error:'Failed to get quotes'},{status:400});
+   const {method}=JSON.parse(String(options?.body));
+   return Response.json({jsonrpc:'2.0',id:1,result:method==='getGenesisHash'?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':method==='getBlockHeight'?100:{context:{slot:501},value:balance}});
+  }});
+  await assert.rejects(service.preview('user',wallet,{assetId:asset.assetId,variantMint:asset.mint,side:'buy',amountRaw:'2000000',termsAccepted:terms(asset)}),{code});
+ }
+});
+
+test('checking on a trade never spends the account check budget, and a spent budget reads as busy',async()=>{
+ const f=fixture();let checks=0;
+ const adapters={authenticate:async()=>({userId:'user',identity:{subject:'did:privy:test'}}),
+  identities:{resolveFresh:async()=>{checks++;throw new PrivyLinkedIdentityError('PRIVY_USER_RATE_LIMITED');}},
+  service:{status:async(user:string)=>{assert.equal(user,'user');return {...f.order,status:'pending'};},
+   preview:async()=>assert.fail('no order without a fresh wallet check'),execute:async()=>assert.fail('no trade without a fresh wallet check')},
+ } as unknown as LiveStockAdapters;
+ const app=Fastify();registerLiveStockRoutes(app,adapters);
+ try {
+  for(let poll=0;poll<40;poll++)for(const url of ['/v1/trading/order','/v1/trading/order/12345678-1234-4567-8123-123456789abc'])
+   assert.equal((await app.inject(url)).statusCode,200);
+  assert.equal(checks,0);
+  const asset=STOCK_TRADING_ASSETS[0]!;
+  const preview=await app.inject({method:'POST',url:'/v1/trading/preview',payload:{assetId:asset.assetId,variantMint:asset.mint,side:'buy',amountRaw:'1000000'}});
+  const execute=await app.inject({method:'POST',url:'/v1/trading/execute',payload:{id:'12345678-1234-4567-8123-123456789abc',reviewDigest:'a'.repeat(64),signedTransaction:f.signed}});
+  for(const response of [preview,execute]) {
+   assert.equal(response.statusCode,429);assert.deepEqual(response.json(),{code:'LIVE_BUSY'});assert.equal(response.headers['retry-after'],'3');
+  }
+  assert.equal(checks,2);
+ }finally{await app.close();}
 });

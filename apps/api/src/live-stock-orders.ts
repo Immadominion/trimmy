@@ -126,6 +126,9 @@ function reportedTransactionError(value:unknown):boolean {
 // Jupiter's 0.01 SOL sponsorship heuristic is NOT a minimum trading balance:
 // self-paid orders can still be built below it. Never infer solvency from it.
 export const LIVE_STOCK_MIN_SOL_LAMPORTS = 5_000;
+/** Under this balance Jupiter wants to sponsor the network fee. A small order it will
+ * not sponsor gets no quote at all, with no error code, so SOL is what is missing. */
+const JUPITER_SPONSORS_BELOW_LAMPORTS = 10_000_000;
 /** An issuer can raise its Token-2022 transfer fee after admission. Never open a
  * position above the fee disclosed at admission; selling out stays possible
  * (review and simulation already price the fee into the reviewed terms). */
@@ -272,6 +275,7 @@ export class LiveStockOrders {
     fail(route==='rfq' && /minimum trade size/i.test(providerText) && state.status==='open'?'BELOW_MINIMUM':'MARKET_CLOSED');
    }
    if(payload?.router && payload.router!==expectedRouter)fail('NO_ROUTE');
+   if(!payload?.router && !payload?.transaction && payload?.errorCode===undefined && balance.value<JUPITER_SPONSORS_BELOW_LAMPORTS)fail('ADD_SOL');
    if(!payload?.transaction)fail(payload?.errorCode===1?(buying?'ADD_USDC':'INSUFFICIENT_HOLDINGS'):[2,3].includes(payload?.errorCode)?'ADD_SOL':'NO_ROUTE');
    if(route==='rfq') {
     // The market maker pays the network fee; the user pays only rent for their own
@@ -469,6 +473,9 @@ export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockA
   if(!adapters || financial && !liveStockExecutionEnabled(adapters))return reply.code(503).send({code:'LIVE_UNAVAILABLE'});
   try {
    const account=await adapters.authenticate(request);if(!account)return reply.code(401).send({code:'ACCOUNT_REQUIRED'});
+   // Looking up an order needs the account only. The app asks every few seconds while
+   // a trade confirms, so a wallet check each time would exhaust that person's budget.
+   if(!financial)return {order:publicOrder(await operation(account.userId,''))};
    const identity=await adapters.identities.resolveFresh(account.identity);
    if(identity.subject!==account.identity.subject||identity.embeddedSolanaWallet.status!=='candidate')fail('WALLET_REQUIRED');
    return {order:publicOrder(await operation(account.userId,identity.embeddedSolanaWallet.address))};
@@ -481,7 +488,8 @@ export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockA
     'RECONCILIATION_PROGRAM_UNEXPECTED','RECONCILIATION_UNEXPECTED_MOVEMENT','RECONCILIATION_FEE_ACCOUNT_MISMATCH','SIMULATION_EFFECTS_MISMATCH'];
    const expiredReview=['STOCK_DRAFT_EXPIRED','LOOKUP_DRAFT_EXPIRED','LIFETIME_EXPIRED','SEMANTICS_DRAFT_EXPIRED',
     'RECONCILIATION_EXPIRED','SIMULATION_DRAFT_EXPIRED','SIMULATION_BLOCKHASH_EXPIRED','REVIEW_EXPIRED'];
-   const code=unavailableRoute.includes(rawCode)?'NO_ROUTE':expiredReview.includes(rawCode)?'QUOTE_EXPIRED':rawCode;
+   const code=unavailableRoute.includes(rawCode)?'NO_ROUTE':expiredReview.includes(rawCode)?'QUOTE_EXPIRED':
+    rawCode==='PRIVY_USER_RATE_LIMITED'?'LIVE_BUSY':rawCode;
    const known=['ACCOUNT_REQUIRED','WALLET_REQUIRED','ORDER_PENDING','QUOTE_EXPIRED','INVALID_REVIEW','INVALID_SIGNATURE','ADD_USDC','ADD_SOL','INSUFFICIENT_HOLDINGS','NO_ROUTE','FEE_TOO_HIGH','LIVE_BUSY','TRADE_LIMIT','APP_UPDATE_REQUIRED','TERMS_REQUIRED','MARKET_CLOSED','BELOW_MINIMUM','PRICE_OFF_MARKET','MARKET_INPUT_INVALID'];
    // Log only bounded internal reason codes, never provider payloads, tokens or signed transactions.
    const detail=error instanceof Error && 'code' in error ? error.code : null;
