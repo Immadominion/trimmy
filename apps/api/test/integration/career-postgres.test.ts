@@ -682,6 +682,15 @@ if (process.env['TRIMMY_PRACTICE_TEST_RECOVERY'] === '1') {
       const observedAt = Date.now();
       const chartTo = Math.floor(observedAt / 1000);
       const observationId = randomUUID();
+      // The database takes a session only in the 14 days after it closes, so
+      // this uses the last two weekdays that have closed, whatever today is.
+      const [latest, before] = (await owner.query<{day: string}>(
+        `SELECT day::date::text AS day
+         FROM generate_series(current_date - 7, current_date + 1, interval '1 day') AS day
+         WHERE extract(isodow FROM day) <= 5
+           AND trimmy.career_red_day_session_close(day::date) < clock_timestamp() - interval '1 minute'
+         ORDER BY day DESC LIMIT 2`)).rows;
+      assert.ok(latest && before);
       const recorded = await redDays.record({
         observationId,
         session: Object.freeze({
@@ -689,7 +698,7 @@ if (process.env['TRIMMY_PRACTICE_TEST_RECOVERY'] === '1') {
           source: 'clickhouse_stock' as const,
           verifierVersion: 'tokens-canonical-red-day-v1' as const,
           assetId: 'backfill-stock', listedSymbol: 'BACK',
-          previousMarketDate: '2026-09-17', marketDate: '2026-09-18',
+          previousMarketDate: before.day, marketDate: latest.day,
           previousCloseText: '100', currentCloseText: '90', outcome: 'verified-red' as const,
           providerAsOf: new Date(observedAt - 10_000).toISOString(),
           providerLastFetchedAt: new Date(observedAt - 5_000).toISOString(),
