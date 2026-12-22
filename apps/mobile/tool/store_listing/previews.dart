@@ -280,7 +280,7 @@ class Street6 extends StatelessWidget {
         ),
         Sparkle(at(0, 800), 118, 52),
         Sparkle(at(1, 960), 150, 44),
-        Sparkle(at(2, 110), 210, 36, color: Colors.white),
+        Sparkle(at(2, 960), 330, 36, color: Colors.white),
         Sparkle(at(3, 920), 170, 48),
         Sparkle(at(4, 130), 180, 40),
         Sparkle(at(5, 970), 140, 46),

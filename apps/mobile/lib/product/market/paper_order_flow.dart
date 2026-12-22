@@ -76,6 +76,10 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
   PaperOrderQuote? _quote;
   PaperOrderSubmission? _submission;
   PaperOrderReceipt? _receipt;
+
+  /// The repository that confirmed this buy, when reasons could be saved then.
+  /// A later desk refresh that fails must not take the reason box away.
+  PaperOrderRepository? _reasonRepository;
   PaperOrderReason? _pendingReason;
   PaperReasonReceipt? _reasonReceipt;
   _Copy? _notice;
@@ -322,8 +326,10 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
       _message = null;
     });
     late final PaperOrderReceipt receipt;
+    final repository = widget.repository;
+    final reasons = widget.reasonCaptureAvailable;
     try {
-      receipt = await widget.repository.submit(submission);
+      receipt = await repository.submit(submission);
       if (!mounted || generation != _generation) return;
       if (receipt.assetId != widget.company.assetId ||
           receipt.side != widget.side) {
@@ -353,6 +359,7 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
     if (!mounted || generation != _generation) return;
     setState(() {
       _receipt = receipt;
+      if (reasons) _reasonRepository = repository;
       _busy = false;
       _step = _OrderStep.report;
     });
@@ -397,7 +404,9 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
       _message = null;
     });
     try {
-      final saved = await widget.repository.saveReason(reason);
+      final saved = await (_reasonRepository ?? widget.repository).saveReason(
+        reason,
+      );
       if (!mounted) return;
       if (saved.orderId != receipt.orderId ||
           saved.assetId != receipt.assetId ||
@@ -1126,7 +1135,7 @@ class _PaperOrderFlowState extends State<PaperOrderFlow> {
         ),
         const SizedBox(height: 20),
         if (receipt.side == PaperOrderSide.buy &&
-            widget.reasonCaptureAvailable) ...[
+            (_reasonRepository != null || widget.reasonCaptureAvailable)) ...[
           if (savedReason == null) ...[
             TextField(
               key: const ValueKey('paper-order-reason'),

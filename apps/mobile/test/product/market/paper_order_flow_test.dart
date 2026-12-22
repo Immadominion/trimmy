@@ -273,6 +273,41 @@ void main() {
     }
   });
 
+  testWidgets('a desk refresh that fails after the buy keeps the reason box', (
+    tester,
+  ) async {
+    final desk = FakePaperOrderRepository()
+      ..onSaveReason = (reason) async => testReasonReceipt(reason);
+    final offline = FakePaperOrderRepository();
+    PaperOrderFlow hosted({required bool ready}) => PaperOrderFlow(
+      company: testCompany(),
+      side: PaperOrderSide.buy,
+      repository: ready ? desk : offline,
+      clientOrderId: () => 'client-order-1',
+      reasonMutationId: () => testReasonMutationId,
+      availablePaper: '10000',
+      availableShares: '0',
+      reasonCaptureAvailable: ready,
+    );
+    await tester.pumpWidget(app(hosted(ready: true)));
+    await tester.tap(find.byKey(const ValueKey('paper-preset-500')));
+    await tester.tap(find.byKey(const ValueKey('paper-order-review-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('paper-order-confirm-button')));
+    await tester.pumpAndSettle();
+    const field = ValueKey('paper-order-reason');
+    await tester.enterText(find.byKey(field), 'Steady demand.');
+
+    await tester.pumpWidget(app(hosted(ready: false)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(field), findsOneWidget);
+    expect(find.text('Steady demand.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('paper-order-save-reason')));
+    await tester.pumpAndSettle();
+    expect(desk.reasons.single.note, 'Steady demand.');
+    expect(offline.reasons, isEmpty);
+  });
+
   testWidgets('reason is not treated as saved until repository returns', (
     tester,
   ) async {

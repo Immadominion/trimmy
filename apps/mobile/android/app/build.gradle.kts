@@ -64,6 +64,15 @@ android {
         }
     }
 
+    // Flutter compiles only the requested platform, but plugins still bring
+    // every one of theirs. Drop those, so a phone the app cannot run on is
+    // refused at install instead of crashing at launch.
+    if (project.findProperty("target-platform") == "android-arm64") {
+        packaging {
+            jniLibs.excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
