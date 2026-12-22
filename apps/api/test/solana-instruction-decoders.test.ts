@@ -371,7 +371,7 @@ describe('JupiterZ order engine fill', () => {
       takerInputTokenAccount: source, makerInputTokenAccount: makerInput, takerOutputTokenAccount: destination,
       makerOutputTokenAccount: makerOutput, inputMint: mint, inputTokenProgram: KNOWN_PROGRAMS.token2022, outputMint: usdc,
       outputTokenProgram: KNOWN_PROGRAMS.token, inputAmount: 10_000_000n, outputAmount: 2_240_706n, expireAt: 1_790_493_954n,
-      feeBps: 10});
+      feeBps: 10, referralFeeBps: 0});
     assert.ok(Object.isFrozen(decoded));
   });
 
@@ -382,12 +382,25 @@ describe('JupiterZ order engine fill', () => {
       errorIs('UNSUPPORTED_INSTRUCTION'));
     assert.throws(() => decodeInstruction(instruction(KNOWN_PROGRAMS.orderEngine, fillAccounts(), bytes([...fillData(), 0]))),
       errorIs('UNSUPPORTED_INSTRUCTION'));
-    for (const position of [26, 27, 28]) {
-      const args = Buffer.from(liveArgs); args[position] = 1;
+    // The referral side: only 0, or 2 together with a rate.
+    for (const [side, rate] of [[1, 0], [2, 0], [1, 50], [3, 50]] as const) {
+      const args = Buffer.from(liveArgs); args[26] = side; args[27] = rate;
       assert.throws(() => decodeInstruction(instruction(KNOWN_PROGRAMS.orderEngine, fillAccounts(), fillData(args))),
         errorIs('UNSUPPORTED_INSTRUCTION'));
     }
     assert.throws(() => decodeInstruction(instruction(KNOWN_PROGRAMS.orderEngine, fillAccounts(), bytes([1, 2]))), errorIs('INSTRUCTION_INVALID'));
+  });
+
+  it('reads the referral fee of live orders: side 0 off the input, side 2 off the output', () => {
+    // Argument bytes of live unsigned GOOGLon orders with a 50 bps referral fee, 2026-12-22.
+    for (const [args, inputAmount, outputAmount] of [
+      ['98e94b00000000007060070100000000e5792a6b000000000000003200', 4_975_000n, 17_260_656n],
+      ['80f0fa02000000007b68db0000000000e6792a6b000000000000023200', 50_000_000n, 14_379_131n],
+    ] as const) {
+      const decoded = decodeInstruction(instruction(KNOWN_PROGRAMS.orderEngine, fillAccounts(), fillData(Buffer.from(args, 'hex'))));
+      assert.ok(decoded.program === 'order_engine');
+      assert.deepEqual([decoded.inputAmount, decoded.outputAmount, decoded.feeBps, decoded.referralFeeBps], [inputAmount, outputAmount, 0, 50]);
+    }
   });
 
   it('refuses zero amounts, a negative or zero expiry, an oversized fee and malformed accounts', () => {
@@ -403,5 +416,57 @@ describe('JupiterZ order engine fill', () => {
     }
     assert.throws(() => decodeInstruction(instruction(KNOWN_PROGRAMS.orderEngine, fillAccounts().slice(0, 10), fillData())),
       errorIs('UNSUPPORTED_INSTRUCTION'));
+  });
+});
+
+// Layouts of live unsigned Ondo orders, 2026-12-22: a market maker borrows USDC,
+// mints or redeems the shares with Ondo's attestation, and repays.
+describe('market-maker funding steps', () => {
+  const flash = (name: string, amount = 5_000_000n) => bytes([...discriminator(name), ...u64(amount)]);
+  const flashAccounts = [taker, ...Array.from({length: 13}, (_, index) => key(100 + index))];
+  const attested = (name: string, amount = 17_328_158n) => bytes([...discriminator(name), ...new Uint8Array(16).fill(7),
+    ...u64(288_259_134_274n), ...u64(amount), ...u64(1_797_945_045n)]);
+  const ondoAccounts = [taker, ...Array.from({length: 23}, (_, index) => key(200 + index)), KNOWN_PROGRAMS.ondoGlobalMarkets];
+  const signature = () => { const data = new Uint8Array(129); data[0] = 1; return data; };
+
+  it('decodes the borrow and payback discriminators seen on mainnet', () => {
+    assert.equal(Buffer.from(discriminator('flashloan_borrow')).toString('hex'), '67134e18f009873f');
+    assert.equal(Buffer.from(discriminator('flashloan_payback')).toString('hex'), 'd52f998954f35ee8');
+    for (const [name, kind] of [['flashloan_borrow', 'borrow'], ['flashloan_payback', 'payback']] as const) {
+      assert.deepEqual(decodeInstruction(instruction(KNOWN_PROGRAMS.flashLoan, flashAccounts, flash(name))),
+        {program: 'flash_loan', kind, borrower: taker, borrowerTokenAccount: key(101), mint: key(102), amount: 5_000_000n});
+    }
+  });
+
+  it('decodes the attested mint and redemption, and one signature check', () => {
+    assert.equal(Buffer.from(discriminator('mint_with_usdc')).toString('hex'), '801c85ad478eb9ce');
+    assert.equal(Buffer.from(discriminator('redeem_for_usdc')).toString('hex'), '9609d7dcff9d4a4e');
+    for (const kind of ['mint_with_usdc', 'redeem_for_usdc'] as const) {
+      assert.deepEqual(decodeInstruction(instruction(KNOWN_PROGRAMS.ondoGlobalMarkets, ondoAccounts, attested(kind))),
+        {program: 'ondo_global_markets', kind, user: taker, mint: key(200), userTokenAccount: key(205), amount: 17_328_158n});
+    }
+    assert.deepEqual(decodeInstruction(instruction(KNOWN_PROGRAMS.keccakSecp256k, [], signature())),
+      {program: 'keccak_secp256k', kind: 'verify_signature'});
+  });
+
+  it('refuses every other entry point, layout and account list', () => {
+    for (const name of ['mint_gm', 'mint_with_usdon', 'retrieve_tokens', 'grant_role']) {
+      assert.throws(() => decodeInstruction(instruction(KNOWN_PROGRAMS.ondoGlobalMarkets, ondoAccounts, attested(name))), errorIs('UNSUPPORTED_INSTRUCTION'), name);
+    }
+    for (const [program, list, data, code] of [
+      [KNOWN_PROGRAMS.flashLoan, flashAccounts, flash('operate'), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.flashLoan, flashAccounts, bytes([...flash('flashloan_borrow'), 0]), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.flashLoan, flashAccounts.slice(1), flash('flashloan_borrow'), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.flashLoan, flashAccounts, flash('flashloan_borrow', 0n), 'INSTRUCTION_INVALID'],
+      [KNOWN_PROGRAMS.ondoGlobalMarkets, ondoAccounts, bytes([...attested('mint_with_usdc'), 0]), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.ondoGlobalMarkets, [...ondoAccounts, key(300)], attested('mint_with_usdc'), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.ondoGlobalMarkets, ondoAccounts, attested('mint_with_usdc', 0n), 'INSTRUCTION_INVALID'],
+      [KNOWN_PROGRAMS.ondoGlobalMarkets, [...ondoAccounts.slice(0, 24), key(300)], attested('mint_with_usdc'), 'INSTRUCTION_INVALID'],
+      [KNOWN_PROGRAMS.keccakSecp256k, [taker], signature(), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.keccakSecp256k, [], new Uint8Array(129).fill(2), 'UNSUPPORTED_INSTRUCTION'],
+      [KNOWN_PROGRAMS.keccakSecp256k, [], signature().subarray(1), 'UNSUPPORTED_INSTRUCTION'],
+    ] as const) {
+      assert.throws(() => decodeInstruction(instruction(program, list, data)), errorIs(code));
+    }
   });
 });
