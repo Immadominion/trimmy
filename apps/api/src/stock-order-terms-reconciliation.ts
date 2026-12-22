@@ -165,6 +165,9 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
 
 type SwapInstruction = Extract<ReviewableInstruction, {program: 'jupiter_v6'}>;
 type FillInstruction = Extract<ReviewableInstruction, {program: 'order_engine'}>;
+type FeeTransfer = Extract<ReviewableInstruction, {program: 'token' | 'token_2022'; kind: 'transfer'}>;
+type MakerStepInstruction = Extract<ReviewableInstruction, {program: 'flash_loan' | 'keccak_secp256k' | 'ondo_global_markets'}>;
+interface MakerStep {readonly instructionIndex: number; readonly accountAddresses: readonly string[]; readonly decoded: MakerStepInstruction}
 const TOKEN_PROGRAM_ADDRESS = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const TOKEN_2022_PROGRAM_ADDRESS = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 const programAddressFor = (kind: 'token' | 'token_2022') => kind === 'token' ? TOKEN_PROGRAM_ADDRESS : TOKEN_2022_PROGRAM_ADDRESS;
@@ -210,6 +213,52 @@ function parseAmount(value: string, code: StockOrderReconciliationErrorCode): bi
   return BigInt(value);
 }
 
+/**
+ * Ondo's market makers fund a fill inside the user's transaction: they flash-borrow
+ * USDC, mint the shares (or redeem the ones just sold) with Ondo, and repay.
+ *
+ * What protects the taker is that none of these instructions may name the taker or
+ * any account the taker owns. The taker signs the transaction, and a program can
+ * only use that signature on accounts it was given, so these steps cannot reach the
+ * taker's funds whatever the programs do. The rest pins them to this one fill.
+ */
+function makerStepsFundOnlyTheFill(steps: readonly MakerStep[],
+  fill: {readonly instructionIndex: number; readonly decoded: FillInstruction}, takerOwned: ReadonlySet<string>): boolean {
+  if (steps.some(step => step.accountAddresses.some(address => takerOwned.has(address)))) return false;
+  const order = fill.decoded;
+  const usdc = JUPITER_QUOTE_ASSETS.USDC.mint;
+  const buying = order.inputMint === usdc;
+  if (!buying && order.outputMint !== usdc) return false;
+  const makerUsdc = buying ? order.makerInputTokenAccount : order.makerOutputTokenAccount;
+  const makerStock = buying ? order.makerOutputTokenAccount : order.makerInputTokenAccount;
+  const loans: {index: number; kind: 'borrow' | 'payback'; amount: string}[] = [];
+  const issues: number[] = [];
+  const signatures: number[] = [];
+  for (const {instructionIndex: index, decoded} of steps) {
+    if (decoded.program === 'flash_loan') {
+      if (decoded.borrower !== order.maker || decoded.mint !== usdc || decoded.borrowerTokenAccount !== makerUsdc) return false;
+      loans.push({index, kind: decoded.kind, amount: decoded.amount});
+    } else if (decoded.program === 'ondo_global_markets') {
+      // Shares are minted before they are delivered, and redeemed only after they are sold.
+      if (decoded.user !== order.maker || decoded.userTokenAccount !== makerStock ||
+          decoded.mint !== (buying ? order.outputMint : order.inputMint) ||
+          decoded.kind !== (buying ? 'mint_with_usdc' : 'redeem_for_usdc') ||
+          decoded.amount !== (buying ? order.outputAmount : order.inputAmount) ||
+          (buying ? index >= fill.instructionIndex : index <= fill.instructionIndex)) return false;
+      issues.push(index);
+    } else {
+      signatures.push(index);
+    }
+  }
+  // Exactly one Ondo step, directly preceded by the check of its attestation.
+  if (issues.length !== 1 || signatures.length !== 1 || signatures[0] !== issues[0]! - 1) return false;
+  if (loans.length === 0) return true;
+  // One loan at most: borrowed before everything it funds, repaid in full after it.
+  const [borrow, payback] = loans;
+  return loans.length === 2 && borrow!.kind === 'borrow' && payback!.kind === 'payback' && borrow!.amount === payback!.amount &&
+    borrow!.index < Math.min(fill.instructionIndex, signatures[0]!) && payback!.index > Math.max(fill.instructionIndex, issues[0]!);
+}
+
 export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): ReconciledStockOrderTerms {
   if (input === null || typeof input !== 'object' || typeof input.now !== 'number' || !Number.isFinite(input.now)) {
     return fail('RECONCILIATION_INPUT_INVALID');
@@ -244,7 +293,7 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
   const rfq = summary.route === 'rfq';
   if (rfq !== (summary.marketMaker !== null)) return fail('RECONCILIATION_EVIDENCE_MISMATCH');
   const admittedPrograms: readonly string[] = ['computeBudget', 'associatedToken', rfq ? 'orderEngine' : 'jupiterV6', 'token',
-    'token2022', 'system', 'memo'];
+    'token2022', 'system', 'memo', ...(rfq ? ['flashLoan', 'keccakSecp256k', 'ondoGlobalMarkets'] : [])];
   for (const program of semantics.programs) {
     if (!admittedPrograms.includes(program.name)) return fail('RECONCILIATION_PROGRAM_UNEXPECTED');
   }
@@ -257,6 +306,8 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
   // Walk every top-level instruction and admit only the expected shapes.
   let swap: {readonly instructionIndex: number; readonly decoded: SwapInstruction} | null = null;
   let fill: {readonly instructionIndex: number; readonly decoded: FillInstruction} | null = null;
+  const makerSteps: MakerStep[] = [];
+  let feeTransfer: {readonly instructionIndex: number; readonly decoded: FeeTransfer} | null = null;
   const createdAccounts: {address: string; mint: string; rentLamportsUpperBound: string}[] = [];
   const closedAccounts: string[] = [];
   const intermediateAccounts: {address: string; mint: string}[] = [];
@@ -365,6 +416,11 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
           if (!own || (decoded.kind === 'initialize_account' && decoded.owner !== taker)) return fail('RECONCILIATION_UNEXPECTED_MOVEMENT');
           continue;
         }
+        // A referral fee on an RFQ order is one transfer beside the fill; checked against the fill below.
+        if (rfq && decoded.kind === 'transfer' && feeTransfer === null) {
+          feeTransfer = {instructionIndex: instruction.instructionIndex, decoded};
+          continue;
+        }
         // Top-level transfers, approvals and revocations move or delegate funds outside the reviewed swap.
         return fail('RECONCILIATION_UNEXPECTED_MOVEMENT');
       }
@@ -376,6 +432,14 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
       case 'order_engine': {
         if (swap !== null || fill !== null) return fail('RECONCILIATION_MULTIPLE_SWAPS');
         fill = {instructionIndex: instruction.instructionIndex, decoded};
+        continue;
+      }
+      case 'flash_loan':
+      case 'keccak_secp256k':
+      case 'ondo_global_markets': {
+        // A market maker's own funding of an RFQ fill; checked against the fill below.
+        if (!rfq) return fail('RECONCILIATION_PROGRAM_UNEXPECTED');
+        makerSteps.push({instructionIndex: instruction.instructionIndex, accountAddresses: instruction.accountAddresses, decoded});
         continue;
       }
       default:
@@ -438,10 +502,39 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
         state.owner === order.maker && state.mint === mint && state.state === 'initialized', account, `${order.maker} ${mint}`,
         'RECONCILIATION_UNEXPECTED_MOVEMENT');
     }
+    if (makerSteps.length > 0) {
+      const takerOwned = new Set([taker, ...takerAccounts, ...createdAccounts.map(item => item.address),
+        ...preservedAccounts.map(item => item.address)]);
+      check('maker steps', makerStepsFundOnlyTheFill(makerSteps, fill, takerOwned), makerSteps.map(step => step.decoded.kind).join(','),
+        'maker funds and mints or redeems exactly this fill, without the taker', 'RECONCILIATION_UNEXPECTED_MOVEMENT');
+    }
     const quotedOutput = parseAmount(summary.output.estimatedAmountRaw, 'RECONCILIATION_INPUT_INVALID');
-    const fillInput = parseAmount(order.inputAmount, 'RECONCILIATION_INPUT_AMOUNT_MISMATCH');
+    // A referral fee is taken beside the fill, in USDC: off the input before a buy
+    // fills, off the proceeds after a sale. The reviewed amounts include it.
+    const fee = feeTransfer as {readonly instructionIndex: number; readonly decoded: FeeTransfer} | null;
+    const feeOnInput = candidate.inputMint === JUPITER_QUOTE_ASSETS.USDC.mint;
+    const feeAmount = fee === null ? 0n : parseAmount(fee.decoded.amount, 'RECONCILIATION_UNEXPECTED_MOVEMENT');
+    if ((fee !== null) !== (order.referralFeeBps > 0)) return fail('RECONCILIATION_UNEXPECTED_MOVEMENT');
+    if (fee !== null) {
+      const payingAccount = feeOnInput ? candidate.takerInputAssociatedAccount : candidate.takerOutputAssociatedAccount;
+      const state = accounts.get(fee.decoded.destination)?.state;
+      check('referral fee transfer', order.feeBps === 0 && fee.instructionIndex > fill.instructionIndex &&
+        fee.decoded.program === 'token' && fee.decoded.checked && fee.decoded.extraAccounts.length === 0 &&
+        fee.decoded.mint === JUPITER_QUOTE_ASSETS.USDC.mint && summary.swapFee.mint === JUPITER_QUOTE_ASSETS.USDC.mint &&
+        (feeOnInput || candidate.outputMint === JUPITER_QUOTE_ASSETS.USDC.mint) &&
+        fee.decoded.authority === taker && fee.decoded.source === payingAccount,
+      `${fee.decoded.source} ${String(fee.decoded.mint)}`, `USDC from ${payingAccount} after the fill`, 'RECONCILIATION_UNEXPECTED_MOVEMENT');
+      check('platform fee account', state !== undefined && state.kind === 'token_account' && state.state === 'initialized' &&
+        state.mint === JUPITER_QUOTE_ASSETS.USDC.mint && state.tokenProgram === 'token' && state.owner !== taker && state.owner !== order.maker,
+      `${fee.decoded.destination} ${state?.kind === 'token_account' ? `${state.mint} owned by ${state.owner}` : String(state?.kind)}`,
+      "initialized USDC account, not the taker's or the maker's", 'RECONCILIATION_FEE_ACCOUNT_MISMATCH');
+      const gross = feeOnInput ? candidateInput : parseAmount(order.outputAmount, 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED');
+      const maximum = (gross * BigInt(order.referralFeeBps) + 9_999n) / 10_000n;
+      check('referral fee amount', feeAmount > 0n && feeAmount <= maximum, feeAmount.toString(), `<= ${maximum}`, 'RECONCILIATION_FEE_CAP_EXCEEDED');
+    }
+    const fillInput = parseAmount(order.inputAmount, 'RECONCILIATION_INPUT_AMOUNT_MISMATCH') + (feeOnInput ? feeAmount : 0n);
     check('input amount', fillInput === candidateInput, fillInput.toString(), candidateInput.toString(), 'RECONCILIATION_INPUT_AMOUNT_MISMATCH');
-    const outputAmount = parseAmount(order.outputAmount, 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED');
+    const outputAmount = parseAmount(order.outputAmount, 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED') - (feeOnInput ? 0n : feeAmount);
     check('fixed output', outputAmount === quotedOutput, outputAmount.toString(), quotedOutput.toString(), 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED');
     check('minimum output floor', outputAmount >= floor && outputAmount > 0n, outputAmount.toString(), `>= ${floor}`, 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED');
     check('quoted minimum consistency', outputAmount >= quotedMinimum, outputAmount.toString(), `>= ${quotedMinimum}`, 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED');
@@ -449,11 +542,13 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
     const expireAt = parseAmount(order.expireAt, 'RECONCILIATION_EXPIRED');
     if (expireAt <= nowSeconds) return fail('RECONCILIATION_EXPIRED');
     check('quote expiry', expireAt - nowSeconds <= MAX_RFQ_EXPIRY_SECONDS, String(expireAt), `<= now + ${MAX_RFQ_EXPIRY_SECONDS}s`, 'RECONCILIATION_EXPIRED');
-    check('platform fee cap', order.feeBps <= summary.approvalPolicy.maximumFeeBasisPoints,
-      String(order.feeBps), `<= ${summary.approvalPolicy.maximumFeeBasisPoints}`, 'RECONCILIATION_FEE_CAP_EXCEEDED');
+    const orderFeeBps = order.feeBps + order.referralFeeBps;
+    check('platform fee cap', orderFeeBps <= summary.approvalPolicy.maximumFeeBasisPoints,
+      String(orderFeeBps), `<= ${summary.approvalPolicy.maximumFeeBasisPoints}`, 'RECONCILIATION_FEE_CAP_EXCEEDED');
     terms = {instructionIndex: fill.instructionIndex, variant: 'rfq_fill', sourceTokenAccount: order.takerInputTokenAccount,
       destinationTokenAccount: order.takerOutputTokenAccount, tokenProgram: order.inputTokenProgram, inputAmount: candidateInput,
-      quotedOut: outputAmount, slippageBps: 0, minimumOut: outputAmount, platformFeeBps: order.feeBps, platformFeeAccount: null,
+      quotedOut: outputAmount, slippageBps: 0, minimumOut: outputAmount, platformFeeBps: orderFeeBps,
+      platformFeeAccount: fee?.decoded.destination ?? null,
       routePlanStepCount: 1};
   } else {
     if (fill !== null) return fail('RECONCILIATION_PROGRAM_UNEXPECTED');
@@ -563,6 +658,7 @@ export function reconcileStockOrderTerms(input: StockOrderReconciliationInput): 
   if (source.delegate !== null) reviewFlags.push('source_account_has_delegate');
   if (terms.platformFeeAccount !== null) reviewFlags.push('platform_fee_account_present');
   if (rfq) reviewFlags.push('rfq_market_maker_fill');
+  if (makerSteps.length > 0) reviewFlags.push('rfq_maker_funds_fill_in_transaction');
   if (intermediateAccounts.length > 0) reviewFlags.push('intermediate_token_account');
   if (unwrappedWrappedSol !== null) reviewFlags.push('closes_existing_wrapped_sol');
 

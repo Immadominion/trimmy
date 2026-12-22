@@ -205,8 +205,18 @@ function makerDeliveryPending(semantics: StockOrderSemantics, reconciliation: Re
       failure.instructionIndex !== reconciliation.swap.instructionIndex || reconciliation.effects.preservedAccounts.length > 0 ||
       reconciliation.effects.unwrappedWrappedSol !== null) return null;
   const fill = semantics.instructions.find(item => item.instructionIndex === reconciliation.swap.instructionIndex)?.decoded;
-  if (fill === undefined || fill.program !== 'order_engine' || fill.taker !== reconciliation.swap.taker ||
-      fill.outputAmount !== reconciliation.swap.quotedOutputAmountRaw || fill.inputAmount !== reconciliation.swap.inputAmountRaw) return null;
+  if (fill === undefined || fill.program !== 'order_engine' || fill.taker !== reconciliation.swap.taker) return null;
+  // The reviewed amounts include the one reconciled referral-fee transfer beside the fill.
+  let feeOnInput = 0n, feeOnOutput = 0n;
+  for (const {decoded} of semantics.instructions) {
+    if (decoded.program !== 'token' || decoded.kind !== 'transfer') continue;
+    if (decoded.source === fill.takerInputTokenAccount) feeOnInput += BigInt(decoded.amount);
+    else if (decoded.source === fill.takerOutputTokenAccount) feeOnOutput += BigInt(decoded.amount);
+    else return null;
+  }
+  const outputAmount = BigInt(fill.outputAmount) - feeOnOutput;
+  if (outputAmount !== BigInt(reconciliation.swap.quotedOutputAmountRaw) ||
+      BigInt(fill.inputAmount) + feeOnInput !== BigInt(reconciliation.swap.inputAmountRaw)) return null;
   const makerOutput = semantics.accounts.find(account => account.address === fill.makerOutputTokenAccount)?.state;
   if (makerOutput === undefined || makerOutput.kind !== 'token_account' || makerOutput.owner !== fill.maker ||
       makerOutput.mint !== fill.outputMint || BigInt(makerOutput.amount) >= BigInt(fill.outputAmount)) return null;
@@ -236,7 +246,7 @@ function makerDeliveryPending(semantics: StockOrderSemantics, reconciliation: Re
   const engineFailed = `Program ${engine} failed: custom program error: 0x1`;
   if (!(rest.length === 1 && rest[0] === engineFailed) &&
       !(rest.length === 2 && rest[0]!.startsWith(`Program ${engine} consumed `) && rest[1] === engineFailed)) return null;
-  return {outputAmount: BigInt(fill.outputAmount)};
+  return {outputAmount};
 }
 
 /** Simulation reports an account closed in the transaction as an empty, zero-lamport system account. */

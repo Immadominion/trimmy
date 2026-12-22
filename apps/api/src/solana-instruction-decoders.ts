@@ -65,6 +65,12 @@ export const KNOWN_PROGRAMS = Object.freeze({
   memo: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
   /** Jupiter's RFQ (JupiterZ) order engine: a market maker fills a fixed quote. */
   orderEngine: '61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH',
+  /** Jupiter Lend's flash loans: a market maker borrows and repays inside one order. */
+  flashLoan: 'jupgfSgfuAXv4B6R2Uxu85Z1qdzgju79s6MfZekN6XS',
+  /** Native signature check; it takes no accounts and moves nothing. */
+  keccakSecp256k: 'KeccakSecp256k11111111111111111111111111111',
+  /** Ondo Global Markets: a market maker mints or redeems shares inside one order. */
+  ondoGlobalMarkets: 'XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm',
 } as const);
 
 export type TokenProgramName = 'token' | 'token_2022';
@@ -105,7 +111,12 @@ export type DecodedInstruction =
       readonly inputMint: string; readonly inputTokenProgram: string; readonly outputMint: string;
       readonly outputTokenProgram: string; readonly inputAmount: bigint; readonly outputAmount: bigint;
       /** Unix seconds; the program refuses to fill after it. */
-      readonly expireAt: bigint; readonly feeBps: number}
+      readonly expireAt: bigint; readonly feeBps: number; readonly referralFeeBps: number}
+  | {readonly program: 'flash_loan'; readonly kind: 'borrow' | 'payback'; readonly borrower: string;
+      readonly borrowerTokenAccount: string; readonly mint: string; readonly amount: bigint}
+  | {readonly program: 'keccak_secp256k'; readonly kind: 'verify_signature'}
+  | {readonly program: 'ondo_global_markets'; readonly kind: 'mint_with_usdc' | 'redeem_for_usdc'; readonly user: string;
+      readonly mint: string; readonly userTokenAccount: string; readonly amount: bigint}
   | {readonly program: 'memo'; readonly kind: 'memo'; readonly byteLength: number};
 
 const MAX_EXTRA_ACCOUNTS = 32;
@@ -120,8 +131,19 @@ function anchorDiscriminator(name: string): Uint8Array {
 const JUPITER_ROUTE_V2 = anchorDiscriminator('route_v2');
 
 const ORDER_ENGINE_FILL = anchorDiscriminator('fill');
-/** Discriminator, input_amount u64, output_amount u64, expire_at i64, fee_bps u16 and three reserved zero bytes. */
+/** Discriminator, input_amount u64, output_amount u64, expire_at i64, fee_bps u16, fee side u8 and referral_bps u16. */
 const ORDER_ENGINE_FILL_BYTES = 37;
+
+const FLASH_LOAN_BORROW = anchorDiscriminator('flashloan_borrow');
+const FLASH_LOAN_PAYBACK = anchorDiscriminator('flashloan_payback');
+/** Discriminator and amount u64. */
+const FLASH_LOAN_BYTES = 16;
+const ONDO_MINT_WITH_USDC = anchorDiscriminator('mint_with_usdc');
+const ONDO_REDEEM_FOR_USDC = anchorDiscriminator('redeem_for_usdc');
+/** Discriminator, attestation id [u8; 16], price u64, amount u64 and expiration i64. */
+const ONDO_ATTESTED_BYTES = 48;
+/** Count, one 11-byte offsets record, a 20-byte address, a 65-byte signature and a 32-byte message. */
+const KECCAK_SINGLE_SIGNATURE_BYTES = 129;
 
 function checkedAddress(value: unknown): string {
   try {
@@ -422,22 +444,26 @@ function decodeJupiter(instruction: DecodableInstruction): DecodedInstruction {
  * JupiterZ fill, verified against the program's on-chain Anchor IDL
  * (ARpUTgSk6XR8aoHGxmQ7RnVvSTFw8mtW6j9Xuxwj9HW1, 2026-09-27) and live unsigned
  * orders: the taker's input moves to the maker and the maker's output to the
- * taker, for exactly these amounts. The deployed program appends a u16 fee
- * and three bytes that are always zero; any other layout is refused.
+ * taker, for exactly these amounts. The deployed program appends a u16 fee,
+ * then a side and a u16 rate that stay zero unless the order carries a referral
+ * fee. That fee is its own transfer beside the fill; live orders (2026-12-22)
+ * use side 0 when it comes off the input and 2 when it comes off the output.
  */
 function decodeOrderEngine(instruction: DecodableInstruction): DecodedInstruction {
   const {data, accountAddresses: list} = instruction;
   if (data.length < 8) return fail('INSTRUCTION_INVALID');
   if (!sameBytes(data.subarray(0, 8), ORDER_ENGINE_FILL)) return fail('UNSUPPORTED_INSTRUCTION');
   if (data.length !== ORDER_ENGINE_FILL_BYTES) return fail('UNSUPPORTED_INSTRUCTION');
-  if (data[34] !== 0 || data[35] !== 0 || data[36] !== 0) return fail('UNSUPPORTED_INSTRUCTION');
+  const referralSide = data[34]!;
+  const referralFeeBps = data[35]! | (data[36]! << 8);
+  if (referralSide !== 0 && !(referralSide === 2 && referralFeeBps > 0)) return fail('UNSUPPORTED_INSTRUCTION');
   const inputAmount = readU64(data, 8);
   const outputAmount = readU64(data, 16);
   const expireAtBits = readU64(data, 24);
   // expire_at is an i64; a set sign bit is a negative (already expired) time.
   if (expireAtBits >= 1n << 63n) return fail('INSTRUCTION_INVALID');
   const feeBps = data[32]! | (data[33]! << 8);
-  if (inputAmount <= 0n || outputAmount <= 0n || expireAtBits === 0n || feeBps > 10_000) return fail('INSTRUCTION_INVALID');
+  if (inputAmount <= 0n || outputAmount <= 0n || expireAtBits === 0n || feeBps > 10_000 || referralFeeBps > 10_000) return fail('INSTRUCTION_INVALID');
   const [taker, maker, takerInputTokenAccount, makerInputTokenAccount, takerOutputTokenAccount, makerOutputTokenAccount,
     inputMint, inputTokenProgram, outputMint, outputTokenProgram, systemProgram] = accounts(list, 11);
   const tokenPrograms: readonly string[] = [KNOWN_PROGRAMS.token, KNOWN_PROGRAMS.token2022];
@@ -451,7 +477,52 @@ function decodeOrderEngine(instruction: DecodableInstruction): DecodedInstructio
     takerInputTokenAccount: checkedAddress(takerInputTokenAccount!), makerInputTokenAccount: checkedAddress(makerInputTokenAccount!),
     takerOutputTokenAccount: checkedAddress(takerOutputTokenAccount!), makerOutputTokenAccount: checkedAddress(makerOutputTokenAccount!),
     inputMint: checkedAddress(inputMint!), inputTokenProgram: inputTokenProgram!, outputMint: checkedAddress(outputMint!),
-    outputTokenProgram: outputTokenProgram!, inputAmount, outputAmount, expireAt: expireAtBits, feeBps} as const);
+    outputTokenProgram: outputTokenProgram!, inputAmount, outputAmount, expireAt: expireAtBits, feeBps, referralFeeBps} as const);
+}
+
+/**
+ * Jupiter Lend flash loan, as market makers use it to fund a just-in-time mint.
+ * The program publishes no IDL; the layout comes from live unsigned orders and
+ * their simulations (2026-12-22): the borrower signs, slot 2 is its token
+ * account and slot 3 the borrowed mint. Reconciliation admits it only as the
+ * market maker's own step, with none of the taker's accounts among its accounts.
+ */
+function decodeFlashLoan(instruction: DecodableInstruction): DecodedInstruction {
+  const {data} = instruction;
+  if (data.length < 8) return fail('INSTRUCTION_INVALID');
+  const kind = sameBytes(data.subarray(0, 8), FLASH_LOAN_BORROW) ? 'borrow' as const
+    : sameBytes(data.subarray(0, 8), FLASH_LOAN_PAYBACK) ? 'payback' as const : fail('UNSUPPORTED_INSTRUCTION');
+  if (data.length !== FLASH_LOAN_BYTES) return fail('UNSUPPORTED_INSTRUCTION');
+  const list = accounts(instruction.accountAddresses, 14);
+  const amount = readU64(data, 8);
+  if (amount <= 0n) return fail('INSTRUCTION_INVALID');
+  return Object.freeze({program: 'flash_loan', kind, borrower: walletAddress(list[0]!),
+    borrowerTokenAccount: checkedAddress(list[2]!), mint: checkedAddress(list[3]!), amount} as const);
+}
+
+/**
+ * Ondo Global Markets' attested mint and redemption, verified against the
+ * program's on-chain Anchor IDL (BiRZrRq2YfYC5gwyWWw8JxAwji2fBkrw9tv8vVMt3Zht,
+ * 2026-12-22). Every other entry point, including its admin ones, is refused.
+ */
+function decodeOndoGlobalMarkets(instruction: DecodableInstruction): DecodedInstruction {
+  const {data} = instruction;
+  if (data.length < 8) return fail('INSTRUCTION_INVALID');
+  const kind = sameBytes(data.subarray(0, 8), ONDO_MINT_WITH_USDC) ? 'mint_with_usdc' as const
+    : sameBytes(data.subarray(0, 8), ONDO_REDEEM_FOR_USDC) ? 'redeem_for_usdc' as const : fail('UNSUPPORTED_INSTRUCTION');
+  if (data.length !== ONDO_ATTESTED_BYTES) return fail('UNSUPPORTED_INSTRUCTION');
+  const list = accounts(instruction.accountAddresses, 25);
+  const amount = readU64(data, 32);
+  if (amount <= 0n || list[24] !== KNOWN_PROGRAMS.ondoGlobalMarkets) return fail('INSTRUCTION_INVALID');
+  return Object.freeze({program: 'ondo_global_markets', kind, user: walletAddress(list[0]!), mint: checkedAddress(list[1]!),
+    userTokenAccount: checkedAddress(list[6]!), amount} as const);
+}
+
+/** The native secp256k1 check of one 32-byte message. It reads instruction data only. */
+function decodeKeccakSecp256k(instruction: DecodableInstruction): DecodedInstruction {
+  accounts(instruction.accountAddresses, 0);
+  if (instruction.data.length !== KECCAK_SINGLE_SIGNATURE_BYTES || instruction.data[0] !== 1) return fail('UNSUPPORTED_INSTRUCTION');
+  return Object.freeze({program: 'keccak_secp256k', kind: 'verify_signature'} as const);
 }
 
 export function decodeInstruction(instruction: DecodableInstruction): DecodedInstruction {
@@ -464,6 +535,9 @@ export function decodeInstruction(instruction: DecodableInstruction): DecodedIns
     case KNOWN_PROGRAMS.token2022: return decodeTokenProgram(checked, 'token_2022');
     case KNOWN_PROGRAMS.jupiterV6: return decodeJupiter(checked);
     case KNOWN_PROGRAMS.orderEngine: return decodeOrderEngine(checked);
+    case KNOWN_PROGRAMS.flashLoan: return decodeFlashLoan(checked);
+    case KNOWN_PROGRAMS.keccakSecp256k: return decodeKeccakSecp256k(checked);
+    case KNOWN_PROGRAMS.ondoGlobalMarkets: return decodeOndoGlobalMarkets(checked);
     case KNOWN_PROGRAMS.memo: {
       if (checked.data.length < 1 || checked.data.length > MAX_MEMO_BYTES) return fail('INSTRUCTION_INVALID');
       return Object.freeze({program: 'memo', kind: 'memo', byteLength: checked.data.length} as const);

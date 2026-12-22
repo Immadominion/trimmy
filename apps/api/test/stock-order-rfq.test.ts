@@ -167,6 +167,7 @@ function values(overrides: Record<string, unknown> = {}): Record<string, unknown
       decimals: 8, isInitialized: true, freezeAuthority: key('stock-freeze'), extensions: STOCK_EXTENSIONS})), KNOWN_PROGRAMS.token2022, 4_000_000),
   };
   for (const program of [KNOWN_PROGRAMS.computeBudget, KNOWN_PROGRAMS.associatedToken, KNOWN_PROGRAMS.orderEngine,
+    KNOWN_PROGRAMS.flashLoan, KNOWN_PROGRAMS.keccakSecp256k, KNOWN_PROGRAMS.ondoGlobalMarkets,
     KNOWN_PROGRAMS.token, KNOWN_PROGRAMS.system, KNOWN_PROGRAMS.token2022]) {
     base[program] = rpcAccount(new Uint8Array(36), 'BPFLoaderUpgradeab1e11111111111111111111111', 1_000_000, true);
   }
@@ -372,6 +373,169 @@ describe('just-in-time market makers', () => {
       ['no insufficient-funds log', failedSimulationFetch(JIT_LOGS.filter(line => line !== 'Program log: Error: insufficient funds')), undefined],
     ] as const) {
       await assert.rejects(reviewSimulatedWith(simulation, accountValues), {code: 'SIMULATION_TRANSACTION_FAILED'}, label);
+    }
+  });
+});
+
+describe('a referral fee beside the fill', () => {
+  const feeAccount = key('fee-account'), referral = key('referral');
+  const accounts = [...STATIC.slice(0, 6), feeAccount, ...STATIC.slice(6)];
+  const withFeeAccount = (overrides: Record<string, unknown> = {}) => values({
+    [feeAccount]: rpcAccount(legacyToken(usdcMint, referral, 0n), KNOWN_PROGRAMS.token, 2_039_280), ...overrides});
+  const FEE = INPUT_RAW * 50n / 10_000n;
+  const args = (input: bigint, output: bigint, side: number, rate = 50, feeBps = 0) => Uint8Array.from([...fillDiscriminator,
+    ...u64(input), ...u64(output), ...u64(EXPIRE_AT), feeBps, 0, side, rate, 0]);
+  type Transfer = {amount?: bigint; source?: number; destination?: number; authority?: number; mint?: number; decimals?: number};
+  const transfer = (options: Transfer = {}) => ({programAddressIndex: 10,
+    accountIndices: [options.source ?? 2, options.mint ?? 12, options.destination ?? 6, options.authority ?? 1],
+    data: Uint8Array.from(getTransferCheckedInstructionDataEncoder().encode({amount: options.amount ?? FEE, decimals: options.decimals ?? 6}))});
+  // Static accounts after the fee account shift by one.
+  const shift = (index: number) => index < 6 ? index : index + 1;
+  function message(fill: Uint8Array, extra: CompiledTransactionMessage['instructions'], fillAccounts?: number[]): Message {
+    const base = rfqMessage({staticAccounts: accounts, fill, ...(fillAccounts ? {fillAccounts} : {})});
+    return {...base, instructions: [...base.instructions.map(item => ({...item, programAddressIndex: shift(item.programAddressIndex),
+      accountIndices: item.accountIndices?.map(shift)})), ...extra]} as unknown as Message;
+  }
+  type Side = 'buy' | 'sell';
+  const SOLD = 5_000_000n, GROSS = 12_345_679n, SELL_FEE = 61_728n, NET = GROSS - SELL_FEE;
+  async function run(side: Side, order: Message, accountValues: Record<string, unknown>, cap = 50) {
+    const clock = {now: NOW};
+    const base = estimate();
+    const expected = side === 'buy' ? {...base, swapFee: {basisPoints: cap, mint: usdcMint}} : {...base, side, swapFee: {basisPoints: cap, mint: usdcMint},
+      input: {symbol: 'AAPLx', mint: stockMint, decimals: 8, amountRaw: SOLD.toString()},
+      output: {symbol: 'USDC', mint: usdcMint, decimals: 6, estimatedAmountRaw: NET.toString(), quotedMinimumAmountRaw: NET.toString()}};
+    const changes = side === 'buy' ? {feeBps: Math.min(cap, 50)} : {feeBps: Math.min(cap, 50), inputMint: stockMint, outputMint: usdcMint, inAmount: SOLD.toString(),
+      outAmount: NET.toString(), otherAmountThreshold: NET.toString()};
+    const draft = bindStockOrderDraft(payload(changes, order), {...context(clock), expected: expected as unknown as StockEstimate});
+    const bound = binding(draft);
+    const structure = inspectStockDraftStructure(draft, bound);
+    const map = resolved(structure, order.staticAccounts as Address[]);
+    const semantics = await new SolanaMainnetStockOrderSemanticsReader({rpcUrl: 'https://rpc.example', fetch: semanticsFetch(accountValues), now: () => clock.now})
+      .read({draft, binding: bound, structure, resolvedAccounts: {...map, accountIndexMap: map.accountIndexMap.map(item =>
+        item.accountIndex === 6 ? {...item, writable: true} : item)}});
+    return {clock, draft, bound, semantics, reconciliation: () => reconcileStockOrderTerms({summary: draft.summary, semantics, now: clock.now})};
+  }
+  const buyFill = args(INPUT_RAW - FEE, OUTPUT_RAW, 0);
+  const sellAccounts = [1, 0, 4, 5, 2, 3, 12, 13, 11, 9, 10];
+  const sellValues = () => withFeeAccount({[destinationAta]: rpcAccount(stockToken(taker, SOLD), KNOWN_PROGRAMS.token2022, 2_157_600)});
+  const sellTransfer = (options: Transfer = {}) => transfer({amount: SELL_FEE, ...options});
+
+  it('takes the fee off the USDC a buy spends, inside the reviewed total', async () => {
+    const {clock, draft, bound, semantics, reconciliation} = await run('buy', message(buyFill, [transfer()]), withFeeAccount());
+    const report = reconciliation();
+    assert.equal(report.swap.inputAmountRaw, INPUT_RAW.toString());
+    assert.equal(report.swap.quotedOutputAmountRaw, OUTPUT_RAW.toString());
+    assert.equal(report.swap.platformFeeBps, 50);
+    assert.equal(report.swap.platformFeeAccount, feeAccount);
+    assert.ok(report.reviewFlags.includes('platform_fee_account_present'));
+    const simulator = new SolanaMainnetStockOrderSimulator({rpcUrl: 'https://rpc.example', fetch: simulationFetch(), now: () => clock.now});
+    const simulation = await simulator.simulate({draft, binding: bound, semantics, reconciliation: report});
+    assert.equal(simulation.effects.inputSpentRaw, INPUT_RAW.toString());
+    // A maker that mints only after the user signs still settles to the reviewed amounts.
+    const pending = await run('buy', message(buyFill, [transfer()]), withFeeAccount({[makerOutput]: rpcAccount(stockToken(maker, 0n), KNOWN_PROGRAMS.token2022, 2_157_600)}));
+    const later = await new SolanaMainnetStockOrderSimulator({rpcUrl: 'https://rpc.example', fetch: failedSimulationFetch(), now: () => clock.now})
+      .simulate({draft: pending.draft, binding: pending.bound, semantics: pending.semantics, reconciliation: pending.reconciliation()});
+    assert.equal(later.outcome.settlement, 'maker_delivers_at_fill');
+    assert.equal(later.effects.inputSpentRaw, INPUT_RAW.toString());
+  });
+
+  it('takes the fee off the USDC a sale returns, and reviews what is left', async () => {
+    const report = (await run('sell', message(args(SOLD, GROSS, 2), [sellTransfer()], sellAccounts), sellValues())).reconciliation();
+    assert.equal(report.swap.inputAmountRaw, SOLD.toString());
+    assert.equal(report.swap.quotedOutputAmountRaw, NET.toString());
+    assert.equal(report.swap.minimumOutputAmountRaw, NET.toString());
+    assert.equal(report.swap.platformFeeBps, 50);
+  });
+
+  it('refuses any other fee transfer, amount, recipient or rate', async () => {
+    const refused = async (label: string, code: string, order: Message, accountValues = withFeeAccount(), cap = 50, side: Side = 'buy') => {
+      const {reconciliation} = await run(side, order, accountValues, cap);
+      assert.throws(reconciliation, (error: unknown) => error instanceof StockOrderReconciliationError && error.code === code, label);
+    };
+    const moved = 'RECONCILIATION_UNEXPECTED_MOVEMENT', account = 'RECONCILIATION_FEE_ACCOUNT_MISMATCH', cap = 'RECONCILIATION_FEE_CAP_EXCEEDED';
+    await refused('a rate without its transfer', moved, message(buyFill, []));
+    await refused('a transfer without a rate', moved, message(args(INPUT_RAW - FEE, OUTPUT_RAW, 0, 0), [transfer()]));
+    await refused('two transfers', moved, message(buyFill, [transfer(), transfer()]));
+    await refused('both kinds of fee', moved, message(args(INPUT_RAW - FEE, OUTPUT_RAW, 0, 50, 10), [transfer()]));
+    await refused('the stock instead of USDC', moved, message(buyFill, [transfer({source: 4, mint: 13, decimals: 8})]));
+    await refused('one unit too much', cap, message(args(INPUT_RAW - FEE - 1n, OUTPUT_RAW, 0), [transfer({amount: FEE + 1n})]));
+    await refused('an extra unit beside the total', 'RECONCILIATION_INPUT_AMOUNT_MISMATCH', message(args(INPUT_RAW, OUTPUT_RAW, 0), [transfer()]));
+    await refused('a rate above the reviewed cap', cap, message(buyFill, [transfer()]), withFeeAccount(), 49);
+    await refused('the maker as recipient', account, message(buyFill, [transfer({destination: 3})]));
+    for (const [label, value] of [["the taker's own account", legacyToken(usdcMint, taker, 0n)], ['another mint', legacyToken(key('other-mint'), referral, 0n)]] as const) {
+      await refused(label, account, message(buyFill, [transfer()]), withFeeAccount({[feeAccount]: rpcAccount(value, KNOWN_PROGRAMS.token, 2_039_280)}));
+    }
+    await refused('a missing recipient', account, message(buyFill, [transfer()]), withFeeAccount({[feeAccount]: null}));
+    await refused('a sale paying more than its rate', cap, message(args(SOLD, GROSS + 1_000n, 2), [sellTransfer({amount: SELL_FEE + 1_000n})], sellAccounts), sellValues(), 50, 'sell');
+    await refused('a sale returning less than quoted', 'RECONCILIATION_OUTPUT_FLOOR_VIOLATED', message(args(SOLD, GROSS - 1n, 2), [sellTransfer()], sellAccounts), sellValues(), 50, 'sell');
+  });
+});
+
+describe('market makers that mint inside the order', () => {
+  const anchor = (name: string) => [...createHash('sha256').update(`global:${name}`).digest().subarray(0, 8)];
+  const filler = key('maker-step-account');
+  const flash = address(KNOWN_PROGRAMS.flashLoan), keccak = address(KNOWN_PROGRAMS.keccakSecp256k), ondo = address(KNOWN_PROGRAMS.ondoGlobalMarkets);
+  // 14 filler, 15 flash loan, 16 signature check, 17 Ondo.
+  const accounts = [...STATIC, filler, flash, keccak, ondo];
+  const loan = (kind: 'borrow' | 'payback', options: {amount?: bigint; borrower?: number; account?: number; mint?: number; extra?: number} = {}) =>
+    ({programAddressIndex: 15, accountIndices: [options.borrower ?? 0, 14, options.account ?? 3, options.mint ?? 11, 14, 14, 14, 14, 14, 14, 9, 7, 10, options.extra ?? 14],
+      data: Uint8Array.from([...anchor(`flashloan_${kind}`), ...u64(options.amount ?? INPUT_RAW)])});
+  const proof = () => { const data = new Uint8Array(129); data[0] = 1; return {programAddressIndex: 16, accountIndices: [], data}; };
+  const mint = (options: {name?: string; amount?: bigint; user?: number; mint?: number; account?: number; extra?: number} = {}) =>
+    ({programAddressIndex: 17, accountIndices: [options.user ?? 0, options.mint ?? 12, 14, 14, 14, 14, options.account ?? 5, ...Array<number>(16).fill(14), options.extra ?? 14, 17],
+      data: Uint8Array.from([...anchor(options.name ?? 'mint_with_usdc'), ...new Uint8Array(16).fill(4), ...u64(288_259_134_274n),
+        ...u64(options.amount ?? OUTPUT_RAW), ...u64(EXPIRE_AT)])});
+  type Step = {programAddressIndex: number; accountIndices: number[]; data: Uint8Array};
+  function funded(before: readonly Step[], after: readonly Step[]): Message {
+    const message = rfqMessage({staticAccounts: accounts});
+    const list = [...message.instructions];
+    return {...message, header: {...message.header, numReadonlyNonSignerAccounts: 12},
+      instructions: [...list.slice(0, 2), ...before, ...list.slice(2), ...after]} as unknown as Message;
+  }
+
+  it('reviews a fill the maker funds with a flash loan and an Ondo mint, all simulated', async () => {
+    const {intent, evidence} = await review(funded([loan('borrow'), proof(), mint()], [loan('payback')]));
+    assert.equal(intent.terms.settlement, 'simulated');
+    assert.equal(intent.terms.quotedOutputAmountRaw, OUTPUT_RAW.toString());
+    assert.equal(intent.terms.totalLamportsUpperBound, '0');
+    assert.ok(intent.reviewFlags.includes('rfq_maker_funds_fill_in_transaction'));
+    assert.equal(evidence.reconciliation.swap.instructionIndex, 6);
+    // A maker with its own USDC needs no loan.
+    await review(funded([proof(), mint()], []));
+  });
+
+  it('refuses any funding step that names the taker or an account the taker owns', async () => {
+    for (const account of [1, 2, 4]) {
+      for (const [before, after] of [
+        [[loan('borrow', {extra: account}), proof(), mint()], [loan('payback')]],
+        [[loan('borrow'), proof(), mint({extra: account})], [loan('payback')]],
+        [[loan('borrow'), proof(), mint()], [loan('payback', {extra: account})]],
+      ] as const) {
+        await reconcileFails('RECONCILIATION_UNEXPECTED_MOVEMENT', funded(before, after));
+      }
+    }
+    // Any other token account of the taker's counts too, whatever its address.
+    await reconcileFails('RECONCILIATION_UNEXPECTED_MOVEMENT', funded([loan('borrow'), proof(), mint()], [loan('payback')]),
+      {accountValues: values({[filler]: rpcAccount(legacyToken(usdcMint, taker, 9n), KNOWN_PROGRAMS.token, 2_039_280)})});
+  });
+
+  it('refuses funding for another maker, stock, amount or order of steps', async () => {
+    for (const [label, before, after] of [
+      ['another mint', [loan('borrow'), proof(), mint({mint: 11})], [loan('payback')]],
+      ['another receiving account', [loan('borrow'), proof(), mint({account: 3})], [loan('payback')]],
+      ['another amount', [loan('borrow'), proof(), mint({amount: OUTPUT_RAW - 1n})], [loan('payback')]],
+      ['a redemption while buying', [loan('borrow'), proof(), mint({name: 'redeem_for_usdc'})], [loan('payback')]],
+      ['a mint after the fill', [loan('borrow')], [proof(), mint(), loan('payback')]],
+      ['two mints', [loan('borrow'), proof(), mint(), mint()], [loan('payback')]],
+      ['no attestation check', [loan('borrow'), mint()], [loan('payback')]],
+      ['a loan without a mint', [loan('borrow')], [loan('payback')]],
+      ['an unpaid loan', [loan('borrow'), proof(), mint()], []],
+      ['a short repayment', [loan('borrow'), proof(), mint()], [loan('payback', {amount: INPUT_RAW - 1n})]],
+      ['a loan of the stock', [loan('borrow', {mint: 12}), proof(), mint()], [loan('payback', {mint: 12})]],
+      ['a loan to another account', [loan('borrow', {account: 5}), proof(), mint()], [loan('payback')]],
+      ['a repayment before the fill', [loan('borrow'), proof(), mint(), loan('payback')], []],
+    ] as const) {
+      await reconcileFails('RECONCILIATION_UNEXPECTED_MOVEMENT', funded(before, after)).catch(error => { throw new Error(label, {cause: error}); });
     }
   });
 });
