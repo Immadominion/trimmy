@@ -139,6 +139,27 @@ describe('wallet transfers', () => {
 });
 
 describe('wallet transfer routes', () => {
+  it('limit how often one account may review and send, whatever the identity check allows', async () => {
+    const me = keypair();
+    const identity = async () => ({subject: 'did:privy:x', embeddedSolanaWallet: {status: 'candidate', address: me.wallet}}) as never;
+    const app = Fastify();
+    registerWalletTransferRoutes(app, {executionEnabled: true,
+      service: new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', fetch: chain({}).fetch}),
+      authenticate: async () => ({userId: 'u1', identity: {subject: 'did:privy:x'}}) as never,
+      identities: {resolve: identity, resolveFresh: identity}});
+    try {
+      const preview = () => app.inject({method: 'POST', url: '/v1/wallet/transfers/preview',
+        payload: {asset: 'USDC', destination: me.wallet, amountRaw: '1000000'}});
+      for (let request = 0; request < 10; request++) assert.deepEqual((await preview()).json(), {code: 'DESTINATION_SELF'});
+      const refused = await preview();
+      assert.deepEqual([refused.statusCode, refused.json(), refused.headers['retry-after']], [429, {code: 'TRANSFER_BUSY'}, '3']);
+      const execute = () => app.inject({method: 'POST', url: '/v1/wallet/transfers/execute',
+        payload: {reviewToken: 'eyJpIjoiMSJ9.signature', signedTransaction: 'A'.repeat(100)}});
+      for (let request = 0; request < 20; request++) assert.deepEqual((await execute()).json(), {code: 'INVALID_REVIEW'});
+      assert.equal((await execute()).statusCode, 429);
+    } finally { await app.close(); }
+  });
+
   it('require an account, respect the live switch and validate input', async () => {
     const me = keypair();
     const service = new WalletTransfers({store: new MemoryTransferStore(),rpcUrl: 'https://rpc.example', fetch: chain({}).fetch});

@@ -274,6 +274,26 @@ describe('Privy identity-token verification', () => {
       assert.ok(!response.body.includes(walletAddress));
     } finally { await app.close(); }
     // Links never cross to another identity object or another subject.
-    await assert.rejects(tokenFirstLinkedIdentities().resolveFresh({...identity}), {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+    await assert.rejects(tokenFirstLinkedIdentities().resolve({...identity}), {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+  });
+
+  it('asks the provider when a read must be fresh, and without one trusts only a token issued moments ago', async () => {
+    const verifiedIdentity = (await verifier.verify(jwt(identityClaims())))!;
+    const live = {provider: 'privy' as const, subject, twitter: {status: 'missing' as const}, embeddedSolanaWallet: {status: 'missing' as const}};
+    let fresh = 0, ordinary = 0;
+    const lookup = {resolve: async () => { ordinary++; return live; }, resolveFresh: async () => { fresh++; return live; }};
+    const both = tokenFirstLinkedIdentities(lookup);
+    // An ordinary read takes the token's word; a fresh read asks, even though the token has links.
+    assert.equal((await both.resolve(verifiedIdentity)).embeddedSolanaWallet.status, 'candidate');
+    assert.equal((await both.resolveFresh(verifiedIdentity)).embeddedSolanaWallet.status, 'missing');
+    assert.deepEqual([ordinary, fresh], [0, 1]);
+    // No lookup configured: the token itself must be fresh.
+    const seconds = Math.floor(Date.now() / 1000);
+    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 100) * 1000).resolveFresh(verifiedIdentity))
+      .embeddedSolanaWallet.status, 'candidate');
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds + 600) * 1000).resolveFresh(verifiedIdentity),
+      {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 600) * 1000).resolve(verifiedIdentity))
+      .embeddedSolanaWallet.status, 'candidate');
   });
 });

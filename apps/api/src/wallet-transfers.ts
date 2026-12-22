@@ -517,7 +517,10 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
   // status budget permits foreground polling while containing arbitrary probes.
   const budgets = {preview: new RequestBudget({perKey: 6, global: 120}), status: new RequestBudget({perKey: 30, global: 600}),
     // The app asks about a sent transfer every two seconds.
-    transferStatus: new RequestBudget({perKey: 60, global: 1_200})};
+    transferStatus: new RequestBudget({perKey: 60, global: 1_200}),
+    // Reviewing and sending have their own limits, whatever the identity lookup allows.
+    // Sending is the more generous one: a reviewed send must still be able to go out.
+    sendPreview: new RequestBudget({perKey: 10, global: 200}), sendExecute: new RequestBudget({perKey: 20, global: 400})};
   const spend = (kind: keyof typeof budgets, userId: string) => { if (!budgets[kind].take(userId)) fail('TRANSFER_BUSY'); };
   async function run<T>(request: FastifyRequest, reply: FastifyReply, operation: (user: string, wallet: string) => Promise<T>, financial: boolean) {
     reply.header('cache-control', 'no-store');
@@ -527,6 +530,8 @@ export function registerWalletTransferRoutes(app: FastifyInstance, adapters?: Wa
       const account = await adapters.authenticate(request);
       if (!account) return reply.code(401).send({code: 'ACCOUNT_REQUIRED'});
       if (request.routeOptions.url === WALLET_FUNDING_ROUTES.preview) spend('preview', account.userId);
+      if (request.routeOptions.url === WALLET_TRANSFER_ROUTES.preview) spend('sendPreview', account.userId);
+      if (request.routeOptions.url === WALLET_TRANSFER_ROUTES.execute) spend('sendExecute', account.userId);
       if (!financial) spend(request.routeOptions.url === WALLET_FUNDING_ROUTES.status ? 'status' : 'transferStatus', account.userId);
       // Money only moves after a fresh wallet check. Repeated status reads share a recent one.
       const identity = financial ? await adapters.identities.resolveFresh(account.identity) : await adapters.identities.resolve(account.identity);

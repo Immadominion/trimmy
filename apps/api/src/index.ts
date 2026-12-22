@@ -54,9 +54,9 @@ const stockFacts = readStockFacts(process.env);
 const publicHolders = process.env['HOLDERS_SOLANA_RPC_URL'] ? new PublicTokenHolders(process.env['HOLDERS_SOLANA_RPC_URL']) : undefined;
 const preStocks = readPreStocks(process.env);
 const walletPossessionConfig = readWalletPossessionRuntimeConfig(process.env);
-// A request signed in with an identity token carries its own linked accounts. The
-// Privy lookup, and the secret it needs, serve only requests that still send an
-// access token; without the secret, identity tokens alone are enough.
+// A request signed in with an identity token carries its own linked accounts, which
+// ordinary reads use. A read that must be fresh still asks Privy when the lookup is
+// configured; without it, only a token issued moments ago counts as fresh.
 const identityLookup = readAccountContextResolver(process.env);
 const linkedIdentities = identityLookup || process.env['PRIVY_VERIFICATION_KEY']
   ? tokenFirstLinkedIdentities(identityLookup) : undefined;

@@ -127,7 +127,7 @@ export class PrivyPracticeIdentityVerifier implements PracticeIdentityVerifier {
           typeof subject !== 'string' || (user as Record<string, unknown>)['id'] !== subject ||
           (user as Record<string, unknown>)['is_guest'] === true) return null;
       const identity = parsePracticeIdentity({provider: 'privy', appId: this.configuration.appId, subject});
-      rememberVerifiedLinks(identity, parsePrivyLinkedIdentities(user, subject));
+      rememberVerifiedLinks(identity, parsePrivyLinkedIdentities(user, subject), issuedAt);
       return identity;
     } catch {
       // Not an identity token, or not a valid one. Nothing about it is returned or logged.
