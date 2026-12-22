@@ -4,6 +4,7 @@ import type {Pool} from 'pg';
 import type {FastifyInstance, FastifyRequest, FastifyReply} from 'fastify';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
 import {RequestBudget} from './request-budget.js';
+import {waitForContextSlot} from './rpc-slot-wait.js';
 import type {PrivyLinkedIdentityResolution} from './privy-linked-identities.js';
 import type {PracticeIdentity} from './practice-identity.js';
 import {STOCK_ASSET_ID_PATTERN,STOCK_MINT_PATTERN,STOCK_TRADING_ASSETS,findStockTradingAsset,findStockTradingAssetByMint,stockTradingAssets} from './stock-trading-catalog.js';
@@ -172,21 +173,21 @@ export async function marketStatesNow(states:StockMarketStates|undefined,now:num
  return states?states.snapshot():calendarMarketStates(now);
 }
 export class LiveStockOrders {
- readonly #fetch:typeof fetch;readonly #now:()=>number;readonly #stages:StockOrderReviewStages;
+ readonly #fetch:typeof fetch;readonly #rpcFetch:typeof fetch;readonly #now:()=>number;readonly #stages:StockOrderReviewStages;
  readonly #inFlight=new Set<string>();readonly #next=new Map<string,number>();
  /** Order id to the RFQ transaction id Jupiter reported; verified before use. */
  readonly #rfqHints=new Map<string,string>();
  constructor(private readonly options:Options) {
   const url=new URL(options.rpcUrl);if(url.protocol!=='https:'||url.username||url.password)fail('LIVE_UNAVAILABLE');
-  this.#fetch=options.fetch??fetch;this.#now=options.now??Date.now;
+  this.#fetch=options.fetch??fetch;this.#rpcFetch=waitForContextSlot(this.#fetch);this.#now=options.now??Date.now;
   this.#prices=options.prices??new JupiterTokenPrices({...(options.fetch?{fetch:options.fetch}:{}),...(options.apiKey?{apiKey:options.apiKey}:{}),now:this.#now});
-  const rpc={rpcUrl:options.rpcUrl,...(options.fetch?{fetch:options.fetch}:{}),now:this.#now};
+  const rpc={rpcUrl:options.rpcUrl,fetch:this.#rpcFetch,now:this.#now};
   this.#stages=options.stages??{lookupResolver:new SolanaMainnetLookupTableResolver(rpc),lifetimeVerifier:new SolanaMainnetStockOrderLifetimeVerifier(rpc),semanticsReader:new SolanaMainnetStockOrderSemanticsReader(rpc),simulator:new SolanaMainnetStockOrderSimulator(rpc),now:this.#now};
  }
- private async json(url:string,init:RequestInit,acceptOrderError=false):Promise<any> {
+ private async json(url:string,init:RequestInit,acceptOrderError=false,fetcher=this.#fetch):Promise<any> {
   const abort=new AbortController();const timer=setTimeout(()=>abort.abort(),15000);
   try {
-   const response=await this.#fetch(url,{...init,redirect:'error',signal:abort.signal});
+   const response=await fetcher(url,{...init,redirect:'error',signal:abort.signal});
    if(!response.ok && !(acceptOrderError && response.status===400))fail(response.status===429?'LIVE_BUSY':'LIVE_UNAVAILABLE');
    if(!response.body)fail('LIVE_UNAVAILABLE');
    const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
@@ -195,7 +196,7 @@ export class LiveStockOrders {
   }catch(e){if(e instanceof LiveTradeError)throw e;return fail('LIVE_UNAVAILABLE');}finally{clearTimeout(timer);abort.abort();}
  }
  private async rpc(method:string,params:unknown[]=[]):Promise<any> {
-  const result=await this.json(this.options.rpcUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  const result=await this.json(this.options.rpcUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})},false,this.#rpcFetch);
   if(result?.jsonrpc!=='2.0'||result.id!==1||result.error||!Object.hasOwn(result,'result'))fail('LIVE_UNAVAILABLE');
   return result.result;
  }

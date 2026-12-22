@@ -628,6 +628,8 @@ describe('gate 7: isolated simulation', () => {
       [{slot: 1}, 'SIMULATION_OBSERVATION_STALE'],
       [{postDestination: MINIMUM_OUT - 1n}, 'SIMULATION_EFFECTS_MISMATCH'],
       [{postSource: 20_000_000n}, 'SIMULATION_EFFECTS_MISMATCH'],
+      [{postSource: 15_010_001n}, 'SIMULATION_EFFECTS_MISMATCH'],
+      [{postSource: 14_999_999n}, 'SIMULATION_EFFECTS_MISMATCH'],
       [{postTaker: 1_000}, 'SIMULATION_EFFECTS_MISMATCH'],
       [{unitsConsumed: COMPUTE_LIMIT + 1}, 'SIMULATION_COMPUTE_EXCEEDED'],
       [{genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'}, 'SIMULATION_WRONG_NETWORK'],
@@ -636,6 +638,15 @@ describe('gate 7: isolated simulation', () => {
       await assert.rejects(simulator(simulationFetch(options), base.clock)
         .simulate({draft: base.draft, binding: base.binding, semantics, reconciliation}),
       (error: unknown) => error instanceof StockOrderSimulationError && error.code === code, Object.keys(options).join());
+    }
+  });
+
+  it('accepts a crumb of the input left unsold by a route that trades in lots', async () => {
+    for (const postSource of [15_000_060n, 15_010_000n]) {
+      const {base, semantics, reconciliation} = await reconciled();
+      const simulation = await simulator(simulationFetch({postSource}), base.clock)
+        .simulate({draft: base.draft, binding: base.binding, semantics, reconciliation});
+      assert.equal(simulation.effects.inputSpentRaw, (INPUT_RAW - (postSource - 15_000_000n)).toString());
     }
   });
 

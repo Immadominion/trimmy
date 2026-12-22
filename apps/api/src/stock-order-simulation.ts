@@ -149,6 +149,9 @@ const RPC_ERRORS = Object.freeze({
   methodNotAllowed: () => new StockOrderSimulationError('SIMULATION_CONFIGURATION_INVALID'),
 });
 const MAX_LOG_LINES = 10_000;
+/** Order books trade in lots, so a route may leave a crumb of the input unsold in
+ * the taker's account. At most a thousandth may stay; the minimum output still holds. */
+const UNSOLD_CRUMB_DIVISOR = 1_000n;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -399,7 +402,7 @@ export class SolanaMainnetStockOrderSimulator {
     const takerSpent = takerBefore - takerAfter;
     // Closing an existing wrapped-SOL account returns all of it: the taker may end
     // with more SOL, but never less than its wrapped SOL minus the fee and rent bound.
-    if (inputSpent !== inputAmount || outputReceived < minimumOutput || takerSpent < -returnUpperBound ||
+    if (inputSpent > inputAmount || inputAmount - inputSpent > inputAmount / UNSOLD_CRUMB_DIVISOR || outputReceived < minimumOutput || takerSpent < -returnUpperBound ||
         takerSpent > totalUpperBound - returnUpperBound) {
       return fail('SIMULATION_EFFECTS_MISMATCH');
     }
