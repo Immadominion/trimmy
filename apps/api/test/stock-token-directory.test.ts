@@ -157,6 +157,16 @@ describe('token directory', () => {
     clock += 61_000;
     assert.equal(await directory.ensure('directory-seven', variant), undefined);
     assert.equal(sweeps, 2);
+    // A source that keeps failing is asked once a minute too, not once an order.
+    let attempts = 0;
+    const failing = new StockTokenDirectory({rpcUrl: 'https://rpc.example', fetch: transport.fetch, now: () => clock,
+      discovery: {search: async () => { throw new Error('unused'); }, variants: async () => { throw new Error('unused'); },
+        catalog: async () => { attempts++; throw new Error('source down'); }} as unknown as StockDiscovery});
+    for (let order = 0; order < 5; order++) assert.equal(await failing.ensure('directory-seven', variant), undefined);
+    assert.equal(attempts, 1);
+    clock += 61_000;
+    assert.equal(await failing.ensure('directory-seven', variant), undefined);
+    assert.equal(attempts, 2);
     // History can still show a past order's token, never as tradeable.
     await directory.recall([unlisted]);
     assert.equal(findStockTradingAssetByMint(unlisted)?.status, 'suspended');

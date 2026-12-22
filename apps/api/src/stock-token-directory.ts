@@ -137,6 +137,8 @@ export class StockTokenDirectory {
   readonly #refused = new Map<string, {readonly refused: StockTokenRefused; readonly at: number}>();
   #sweep: Promise<void> | null = null;
   #lastSweep = Number.NEGATIVE_INFINITY;
+  /** When an order last started a sweep, whether or not that sweep succeeded. */
+  #lastOrderSweep = Number.NEGATIVE_INFINITY;
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: StockTokenDirectoryOptions) {
@@ -213,7 +215,10 @@ export class StockTokenDirectory {
     // merely a variant of some asset the source carries (any asset, of any kind) is
     // not enough, because every on-chain value checked below can be copied onto a
     // lookalike mint by whoever creates it.
-    if (!this.#listed.has(mint) && this.#discovery?.catalog && this.#now() - this.#lastSweep >= ORDER_SWEEP_INTERVAL_MS) {
+    if (!this.#listed.has(mint) && this.#discovery?.catalog &&
+        this.#now() - Math.max(this.#lastSweep, this.#lastOrderSweep) >= ORDER_SWEEP_INTERVAL_MS) {
+      // The attempt counts, not its success: a failing source is not asked again and again.
+      this.#lastOrderSweep = this.#now();
       try { await this.refresh(); } catch { return undefined; }
       const swept = findStockTradingAsset(assetId, mint);
       if (swept) return swept;
