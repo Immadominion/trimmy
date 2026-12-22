@@ -88,10 +88,18 @@ describe('wallet transfers', () => {
 
   it('keeps SOL rules: enough left to exist, and enough to open a new wallet', async () => {
     const me = keypair(), friend = keypair();
+    const accounts: Record<string, unknown> = {[me.wallet]: wallet(2_000_000)};
     const service = new WalletTransfers({store: new MemoryTransferStore(),rpcUrl: 'https://rpc.example', now,
-      fetch: chain({[me.wallet]: wallet(2_000_000)}, {simulate: () => [wallet(0), wallet(1)]}).fetch});
-    const send = (amountRaw: string) => service.preview({userId: 'u1', wallet: me.wallet, asset: 'SOL', destination: friend.wallet, amountRaw});
+      fetch: chain(accounts, {simulate: () => [wallet(0), wallet(1)]}).fetch});
+    const send = (amountRaw: string, destination = friend.wallet) => service.preview({userId: 'u1', wallet: me.wallet, asset: 'SOL', destination, amountRaw});
     await assert.rejects(send('1500000'), {code: 'LEAVES_TOO_LITTLE_SOL'});
+    // An address with no account that no key can sign for is someone's unopened token
+    // account or a program address, not a new wallet. One that exists and the System
+    // Program owns (a multisig vault, for one) is a wallet and passes this check.
+    const [unopened] = await findAssociatedTokenPda({owner: address(friend.wallet), mint: address(USDC_MINT), tokenProgram: TOKEN_PROGRAM_ADDRESS});
+    await assert.rejects(send('1000000', unopened), {code: 'DESTINATION_NOT_WALLET'});
+    accounts[unopened] = wallet(5_000_000);
+    await assert.rejects(send('1500000', unopened), {code: 'LEAVES_TOO_LITTLE_SOL'});
     await assert.rejects(send('5000'), {code: 'AMOUNT_TOO_SMALL'});
     await assert.rejects(send('3000000'), {code: 'INSUFFICIENT_BALANCE'});
     await assert.rejects(service.preview({userId: 'u1', wallet: me.wallet, asset: 'SOL', destination: me.wallet, amountRaw: '1000000'}), {code: 'DESTINATION_SELF'});
@@ -115,6 +123,7 @@ describe('wallet transfers', () => {
     assert.deepEqual(Object.keys(tx.signatures), [me.wallet]);
     await assert.rejects(send(mine), {code: 'DESTINATION_NOT_WALLET'}, 'a token account is not a wallet');
     await assert.rejects(send(USDC_MINT), {code: 'DESTINATION_NOT_WALLET'});
+    await assert.rejects(send(theirs), {code: 'DESTINATION_NOT_WALLET'}, 'an unopened token account is not a wallet either');
     await assert.rejects(send(friend.wallet, '9000000'), {code: 'INSUFFICIENT_BALANCE'});
     delivered = '2500000';
     await assert.rejects(send(friend.wallet), {code: 'SIMULATION_MISMATCH'}, 'the destination cannot receive more than was sent');

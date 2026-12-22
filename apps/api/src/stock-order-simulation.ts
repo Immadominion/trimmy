@@ -4,7 +4,7 @@ import { AccountStateError, decodeAccountState, parseObservedAccount } from './s
 import { KNOWN_PROGRAMS } from './solana-instruction-decoders.js';
 import { STOCK_DRAFT_MAINNET_GENESIS, StockOrderDraftError, admitStockDraftForSimulation } from './stock-order-draft.js';
 import type { StockDraftBinding, StockOrderDraft } from './stock-order-draft.js';
-import type { StockOrderSemantics } from './stock-order-semantics.js';
+import type { ReviewableAccountState, StockOrderSemantics } from './stock-order-semantics.js';
 import type { ReconciledStockOrderTerms } from './stock-order-terms-reconciliation.js';
 import { reconciliationDigest } from './stock-order-terms-reconciliation.js';
 
@@ -257,12 +257,29 @@ function closedAfterSimulation(state: ReturnType<typeof simulatedState>): boolea
   return state.kind === 'missing' || (state.kind === 'system' && state.lamports === 0n);
 }
 
+/**
+ * A trade moves balances. It never leaves anyone a standing right over the taker's
+ * token accounts: a route runs with the taker's signature, so a step inside it could
+ * approve a spender or set a close authority and use it long after the trade. The
+ * account must end with no delegate, or the one it had with no larger allowance, and
+ * with no close authority other than the taker or the one it had.
+ */
+function authoritiesKept(before: ReviewableAccountState | undefined,
+  after: {readonly delegate: string | null; readonly delegatedAmount: bigint; readonly closeAuthority: string | null}, taker: string): boolean {
+  const earlier = before !== undefined && before.kind === 'token_account' ? before : null;
+  if (after.delegate !== null && (earlier === null || earlier.delegate !== after.delegate ||
+      after.delegatedAmount > amount(earlier.delegatedAmount))) return false;
+  return after.closeAuthority === null || after.closeAuthority === taker ||
+    (earlier !== null && earlier.closeAuthority === after.closeAuthority);
+}
+
 function tokenAmount(address: string, value: unknown, expectedMint: string, expectedOwner: string,
-  allowMissing: boolean): {readonly amount: bigint; readonly exists: boolean} {
+  allowMissing: boolean, before: ReviewableAccountState | undefined): {readonly amount: bigint; readonly exists: boolean} {
   const state = simulatedState(address, value);
   if (allowMissing && closedAfterSimulation(state)) return {amount: 0n, exists: false};
   if (state.kind === 'missing') return fail('SIMULATION_STATE_UNREADABLE');
-  if (state.kind !== 'token_account' || state.mint !== expectedMint || state.owner !== expectedOwner || state.state !== 'initialized') {
+  if (state.kind !== 'token_account' || state.mint !== expectedMint || state.owner !== expectedOwner || state.state !== 'initialized' ||
+      !authoritiesKept(before, state, expectedOwner)) {
     return fail('SIMULATION_EFFECTS_MISMATCH');
   }
   return {amount: state.amount, exists: true};
@@ -384,11 +401,16 @@ export class SolanaMainnetStockOrderSimulator {
         if (error instanceof AccountStateError) return fail('SIMULATION_STATE_UNREADABLE');
         throw error;
       }
-      sourceAfter = tokenAmount(source, accounts[1], reconciliation.swap.inputMint, taker, false).amount;
-      destinationAfter = tokenAmount(destination, accounts[2], reconciliation.swap.outputMint, taker, false).amount;
+      const before = new Map(semantics.accounts.map(account => [account.address, account.state]));
+      sourceAfter = tokenAmount(source, accounts[1], reconciliation.swap.inputMint, taker, false, before.get(source)).amount;
+      destinationAfter = tokenAmount(destination, accounts[2], reconciliation.swap.outputMint, taker, false, before.get(destination)).amount;
       // A route may pass through the taker's other token accounts, never draw on them.
+      // One that existed before the trade must still exist after it: closing it inside
+      // a route would send its rent wherever the route chose.
       preserved.forEach((item, index) => {
-        if (tokenAmount(item.address, accounts[3 + index], item.mint, taker, true).amount !== amount(item.amountRaw)) {
+        const earlier = before.get(item.address);
+        const existed = earlier !== undefined && earlier.kind === 'token_account';
+        if (tokenAmount(item.address, accounts[3 + index], item.mint, taker, !existed, earlier).amount !== amount(item.amountRaw)) {
           fail('SIMULATION_EFFECTS_MISMATCH');
         }
       });

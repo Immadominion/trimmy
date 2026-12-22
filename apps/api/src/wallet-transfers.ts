@@ -190,9 +190,14 @@ export class WalletTransfers {
     }
   }
 
-  /** The destination must be a wallet: a new address, or one the System Program owns. */
-  static #checkDestination(account: Parsed | null): void {
-    if (account === null) return;
+  /** The destination must be a wallet: a new address, or one the System Program owns.
+   * An address with no account that no key can sign for is not a new wallet: it is
+   * usually someone's unopened token account, and what is sent there cannot be recovered. */
+  static #checkDestination(account: Parsed | null, destination: Address): void {
+    if (account === null) {
+      if (isOffCurveAddress(destination)) fail('DESTINATION_NOT_WALLET');
+      return;
+    }
     if (account.executable || account.owner !== SYSTEM_PROGRAM) fail('DESTINATION_NOT_WALLET');
   }
 
@@ -209,7 +214,7 @@ export class WalletTransfers {
   async #previewSol(userId: string, wallet: Address, destination: Address, amount: bigint, fundingRecipient?: string): Promise<TransferPreview> {
     const [source, target] = await this.#accounts([wallet, destination]);
     if (fundingRecipient) WalletTransfers.#checkFundingSource(source);
-    WalletTransfers.#checkDestination(target!);
+    WalletTransfers.#checkDestination(target!, destination);
     const units = 2_000n;
     const fee = BASE_FEE_LAMPORTS + (units * PRIORITY_MICRO_LAMPORTS + 999_999n) / 1_000_000n;
     const balance = source?.lamports ?? 0n;
@@ -253,7 +258,7 @@ export class WalletTransfers {
     const [targetAta] = await program.findAssociatedTokenPda({owner: destination, mint, tokenProgram});
     const [owner, source, target, targetToken] = await this.#accounts([wallet, sourceAta, destination, targetAta]);
     if (fundingRecipient) WalletTransfers.#checkFundingSource(owner);
-    WalletTransfers.#checkDestination(target!);
+    WalletTransfers.#checkDestination(target!, destination);
     if (!source || source.owner !== tokenProgram || source.info?.['mint'] !== mint || source.info?.['owner'] !== wallet) fail('INSUFFICIENT_BALANCE');
     if (source!.info?.['state'] === 'frozen') fail('ASSET_FROZEN');
     if (tokenAmount(source!.info) < amount) fail('INSUFFICIENT_BALANCE');

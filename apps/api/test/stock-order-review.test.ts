@@ -279,7 +279,9 @@ function semanticsFetch(options: {values?: Record<string, unknown>; walletValues
   }) as unknown as typeof globalThis.fetch;
 }
 
+interface SimulatedAuthorities { readonly delegate?: Address; readonly delegatedAmount?: bigint; readonly closeAuthority?: Address }
 function simulationFetch(options: {postTaker?: number; postSource?: bigint; postDestination?: bigint;
+  source?: SimulatedAuthorities; destination?: SimulatedAuthorities;
   err?: unknown; omitErr?: boolean; unitsConsumed?: number; slot?: number; genesis?: string; calls?: RpcCall[]; stockMint?: Address} = {}): typeof globalThis.fetch {
   return (async (_url: string | URL, init?: {body?: string}) => {
     const request = JSON.parse(String(init?.body)) as {id: string; method: string; params: unknown[]};
@@ -292,12 +294,15 @@ function simulationFetch(options: {postTaker?: number; postSource?: bigint; post
     const accounts = [
       rpcAccount(new Uint8Array(), KNOWN_PROGRAMS.system, options.postTaker ?? 39_995_000),
       rpcAccount(Uint8Array.from(getLegacyTokenEncoder().encode({
-        mint: usdcMint, owner: taker, amount: options.postSource ?? 15_000_000n, delegate: null,
-        state: LegacyAccountState.Initialized, isNative: null, delegatedAmount: 0n, closeAuthority: null,
+        mint: usdcMint, owner: taker, amount: options.postSource ?? 15_000_000n, delegate: options.source?.delegate ?? null,
+        state: LegacyAccountState.Initialized, isNative: null, delegatedAmount: options.source?.delegatedAmount ?? 0n,
+        closeAuthority: options.source?.closeAuthority ?? null,
       })), KNOWN_PROGRAMS.token, 2_039_280),
       rpcAccount(Uint8Array.from(getTokenEncoder().encode({
-        mint: options.stockMint ?? aaplxMint, owner: taker, amount: options.postDestination ?? QUOTED_OUT, delegate: null,
-        state: AccountState.Initialized, isNative: null, delegatedAmount: 0n, closeAuthority: null,
+        mint: options.stockMint ?? aaplxMint, owner: taker, amount: options.postDestination ?? QUOTED_OUT,
+        delegate: options.destination?.delegate ?? null,
+        state: AccountState.Initialized, isNative: null, delegatedAmount: options.destination?.delegatedAmount ?? 0n,
+        closeAuthority: options.destination?.closeAuthority ?? null,
         extensions: [{__kind: 'ImmutableOwner'}],
       })), KNOWN_PROGRAMS.token2022, 2_157_600),
     ];
@@ -650,6 +655,43 @@ describe('gate 7: isolated simulation', () => {
     }
   });
 
+  it('refuses a trade that leaves a spender or a new close authority on the taker\'s accounts', async () => {
+    const stranger = key('stranger');
+    const refused = (error: unknown) => error instanceof StockOrderSimulationError && error.code === 'SIMULATION_EFFECTS_MISMATCH';
+    for (const [name, options] of [
+      ['source spender', {source: {delegate: stranger, delegatedAmount: 1n}}],
+      ['destination spender', {destination: {delegate: stranger, delegatedAmount: 1n}}],
+      ['source close authority', {source: {closeAuthority: stranger}}],
+      ['destination close authority', {destination: {closeAuthority: stranger}}],
+    ] as const) {
+      const {base, semantics, reconciliation} = await reconciled();
+      await assert.rejects(simulator(simulationFetch(options), base.clock)
+        .simulate({draft: base.draft, binding: base.binding, semantics, reconciliation}), refused, name);
+    }
+    // The taker as its own close authority gives nobody else anything.
+    const {base, semantics, reconciliation} = await reconciled();
+    await simulator(simulationFetch({source: {closeAuthority: taker}}), base.clock)
+      .simulate({draft: base.draft, binding: base.binding, semantics, reconciliation});
+  });
+
+  it('keeps an allowance the taker had already given, and refuses a larger one or another spender', async () => {
+    const spender = key('earlier-spender'), stranger = key('stranger');
+    const {base, semantics} = await reconciled();
+    const held = {...semantics, accounts: semantics.accounts.map(account => account.address !== sourceAta ? account
+      : {...account, state: {...account.state, delegate: spender as string, delegatedAmount: '100'}})} as unknown as typeof semantics;
+    const reconciliation = reconcileStockOrderTerms({summary: base.draft.summary, semantics: held, now: base.clock.now});
+    assert.ok(reconciliation.reviewFlags.includes('source_account_has_delegate'));
+    const run = (source: SimulatedAuthorities) => simulator(simulationFetch({source}), base.clock)
+      .simulate({draft: base.draft, binding: base.binding, semantics: held, reconciliation});
+    await run({delegate: spender, delegatedAmount: 100n});
+    await run({delegate: spender, delegatedAmount: 40n});
+    await run({});
+    for (const source of [{delegate: spender, delegatedAmount: 101n}, {delegate: stranger, delegatedAmount: 1n}]) {
+      await assert.rejects(run(source), (error: unknown) => error instanceof StockOrderSimulationError &&
+        error.code === 'SIMULATION_EFFECTS_MISMATCH');
+    }
+  });
+
   it('keeps provider failure detail out of the error', async () => {
     const {base, semantics, reconciliation} = await reconciled();
     try {
@@ -863,6 +905,36 @@ describe('route accounts beyond the pair', () => {
     for (const after of [legacyTokenAccount(hopMint, 700n), rpcAccount(new Uint8Array(), KNOWN_PROGRAMS.system, 0)]) {
       await assert.rejects(simulate([after], holdingReport, holding), effectsMismatch);
     }
+
+    // An account the trade itself opens may be closed again inside it.
+    await simulate([rpcAccount(new Uint8Array(), KNOWN_PROGRAMS.system, 0)]);
+    // One the taker already had, even empty, must still be there afterwards: closing
+    // it inside a route would send its rent wherever the route chose.
+    const empty = {...held, state: {...held.state, amount: '0'}};
+    const emptyHolding = {...withHop, accounts: [...withHop.accounts, empty]};
+    const emptyReport = reconcileStockOrderTerms({...args, semantics: emptyHolding});
+    await simulate([legacyTokenAccount(hopMint, 0n)], emptyReport, emptyHolding);
+    await assert.rejects(simulate([rpcAccount(new Uint8Array(), KNOWN_PROGRAMS.system, 0)], emptyReport, emptyHolding), effectsMismatch);
+    // And no route may leave a spender on it.
+    const withSpender = rpcAccount(Uint8Array.from(getLegacyTokenEncoder().encode({mint: hopMint, owner: taker, amount: 0n,
+      delegate: poolAccount, state: LegacyAccountState.Initialized, isNative: null, delegatedAmount: 5n, closeAuthority: null})),
+    KNOWN_PROGRAMS.token, 2_039_280);
+    await assert.rejects(simulate([withSpender], emptyReport, emptyHolding), effectsMismatch);
+  });
+
+  it('protects a token account the taker opened moments ago, before it is finalized', async () => {
+    const base = prepared();
+    const recentMint = key('recent-mint');
+    // Finalized state does not have the account yet; confirmed state does.
+    const semantics = await semanticsReader(semanticsFetch({values: accountValues({[poolAccount]: null}),
+      walletValues: accountValues({[poolAccount]: legacyTokenAccount(recentMint, 55n)})}), base.clock).read({
+      draft: base.draft, binding: base.binding, structure: base.structure, resolvedAccounts: base.resolved});
+    const report = reconcileStockOrderTerms({summary: base.draft.summary, semantics, now: base.clock.now});
+    assert.deepEqual(report.effects.preservedAccounts, [{address: poolAccount, mint: recentMint, amountRaw: '55'}]);
+    const simulate = (after: unknown) => simulator(withExtraSimulatedAccounts(simulationFetch(), [after]), base.clock).simulate({
+      draft: base.draft, binding: base.binding, semantics, reconciliation: report});
+    await simulate(legacyTokenAccount(recentMint, 55n));
+    await assert.rejects(simulate(legacyTokenAccount(recentMint, 0n)), effectsMismatch);
   });
 
   it('closes the taker\'s existing wrapped SOL only back to the taker, all of it returned in simulation', async () => {
@@ -1018,7 +1090,8 @@ describe('confirmed wallet state after a buy', () => {
     }, 447_100_040);
     const reads = calls.filter(call => call.method === 'getMultipleAccounts');
     assert.equal((reads[0]!.params[1] as {commitment: string}).commitment, 'finalized');
-    assert.deepEqual(reads[1]!.params, [[taker, destinationAta, sourceAta],
+    // The taker's own accounts first, then every other small account in the transaction.
+    assert.deepEqual(reads[1]!.params, [[taker, destinationAta, sourceAta, eventAuthority],
       {encoding: 'base64', commitment: 'confirmed', minContextSlot: 447_100_040}]);
     assert.equal(evidence.semantics.identityObservationSlot, '447100000');
     assert.equal(evidence.semantics.observationSlot, '447100050');
