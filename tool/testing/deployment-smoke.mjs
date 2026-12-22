@@ -11,6 +11,7 @@ import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getBase58Decoder } from '@solana/kit';
 
 const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const APP_ID = 'deployment-smoke-app';
@@ -307,6 +308,33 @@ async function main() {
     assert.equal(staleReminder.json.frequency, 'off');
     assert.equal((await call(reminders, {guest})).json.frequency, 'daily');
     console.log('reminders: guest and account choices stay separate; stale opt-in is refused and retries are idempotent');
+
+    // A Solana wallet signs in by itself: this server never asks the provider.
+    const keys = generateKeyPairSync('ed25519');
+    const base58 = bytes => getBase58Decoder().decode(bytes);
+    const address = base58(keys.publicKey.export({format: 'der', type: 'spki'}).subarray(-32));
+    const {domain, uri, statement, version, chainId, nonce, issuedAt, expirationTime, proof} =
+      (await call('/v1/auth/wallet/challenge', {method: 'POST', body: {}})).json;
+    const message = [`${domain} wants you to sign in with your Solana account:`, address, '', statement, '',
+      `URI: ${uri}`, `Version: ${version}`, `Chain ID: ${chainId}`, `Nonce: ${nonce}`,
+      `Issued At: ${issuedAt}`, `Expiration Time: ${expirationTime}`].join('\n');
+    const signedIn = {nonce, issuedAt, expirationTime, proof, address,
+      signature: base58(sign(null, Buffer.from(message), keys.privateKey))};
+    const walletSession = await call('/v1/auth/wallet/session', {method: 'POST', body: signedIn});
+    assert.equal(walletSession.status, 200, walletSession.text);
+    const wallet = walletSession.json.credential;
+    assert.match(wallet, /^tw1_[A-Za-z0-9_-]{43}$/);
+    const usedTwice = await call('/v1/auth/wallet/session', {method: 'POST', body: signedIn});
+    assert.equal(usedTwice.status, 401, usedTwice.text);
+    const walletAccount = await call('/v1/practice/session', {method: 'POST', bearer: wallet, body: {}});
+    assert.equal(walletAccount.status, 200, walletAccount.text);
+    assert.notEqual(walletAccount.json.userId, session.json.userId);
+    const walletContext = await call('/v1/account/context', {bearer: wallet});
+    assert.equal(walletContext.status, 200, walletContext.text);
+    assert.equal(walletContext.json.embeddedSolanaWallet.address, address);
+    assert.equal((await call('/v1/auth/wallet/sign-out', {method: 'POST', bearer: wallet, body: {}})).status, 200);
+    assert.equal((await call('/v1/account/context', {bearer: wallet})).status, 401);
+    console.log('wallet: one signature opened an account with its own wallet, once; signing out ended it');
 
     // Closing is the last thing this account can do, so it goes last.
     const wrongWords = await call('/v1/account/closure', {
