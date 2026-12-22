@@ -23,7 +23,7 @@ export async function moneyPage(options: Parameters<typeof moneyHarness>[0] & {s
   const h = await moneyHarness(options);
   const walletSdk: ProductWalletSdkPort = {useEmbeddedSolana: () => h.embedded()};
   const access = {subject: SUBJECT, accountId: ACCOUNT_ID, signal: h.identity.signal,
-    freshAccessToken: async () => h.identity.signal.aborted ? null : 'aaa.bbb.ccc'};
+    freshIdentityToken: async () => h.identity.signal.aborted ? null : 'aaa.bbb.ccc'};
   // react-dom decides whether the page supports input events when it first loads: load it after the DOM exists.
   const {createRoot} = await import('react-dom/client');
   const root = createRoot(dom.window.document.getElementById('root')!);

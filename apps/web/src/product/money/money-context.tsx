@@ -66,7 +66,7 @@ export function MoneyProvider({apiBase, accountAccess, walletSdk, fetch, storage
 
   const setup = useMemo(() => {
     if (!apiBase || !account) return null;
-    const bearer = async () => account.signal.aborted ? null : account.freshAccessToken();
+    const bearer = async () => account.signal.aborted ? null : account.freshIdentityToken();
     const request = fetch ?? globalThis.fetch.bind(globalThis);
     const wallet = new MoneyWallet({access: account, embedded: () => holder.current,
       client: new AccountWalletClient({baseUrl: apiBase, accountId: account.accountId, bearer, fetch: request})});
@@ -134,9 +134,12 @@ export function MoneyProvider({apiBase, accountAccess, walletSdk, fetch, storage
   }, [setup, real, setReal]);
   const sdkState = !account ? 'unavailable' : sdkFailed || !sdk && !privyMounted ? 'unavailable' : holder.current?.ready ? 'ready' : 'loading';
   void bridgeKey; void clock;
+  // Without the wallet SDK nothing on this device can confirm the address.
+  const deposit = setup?.wallet.depositAddress ?? null;
+  const depositAddress = deposit?.status === 'checking' && sdkState === 'unavailable' ? {status: 'unconfirmed'} as const : deposit;
   const api: MoneyApi = {
     available: setup !== null, accountId: account?.accountId ?? null, real: setup !== null && real, setReal,
-    wallet, walletFresh: setup?.wallet.fresh() ?? false, walletSdk: sdkState, canSetUpWallet: setup?.wallet.canSetUpWallet ?? false,
+    wallet, walletFresh: setup?.wallet.fresh() ?? false, walletSdk: sdkState, depositAddress, canSetUpWallet: setup?.wallet.canSetUpWallet ?? false,
     setUpWallet: () => setup?.wallet.setUpWallet() ?? Promise.resolve('unavailable' as const), refreshWallet,
     capabilities, capabilitiesFailed, refreshCapabilities, terms: setup?.terms ?? null, orders: setup?.orders ?? null,
     createOrderSession: () => setup ? new LiveOrderSession({client: setup.orders, wallet: setup.wallet, pending: setup.pending,

@@ -11,7 +11,7 @@ export type ProductAuthPhase = 'unconfigured' | 'restoring' | 'ready' | 'sending
   'authenticating' | 'connecting' | 'account-choice' | 'authenticated' | 'signing-out' | 'error';
 export interface ProductAccountAccess {
   readonly subject: string; readonly accountId: string;
-  readonly freshAccessToken: () => Promise<string | null>;
+  readonly freshIdentityToken: () => Promise<string | null>;
   /** Remains live for this verified identity epoch, including after connection. */
   readonly signal: AbortSignal;
 }
@@ -20,7 +20,7 @@ export interface ProductAccountConnection {
   readonly guestDisposition?: 'claimed' | 'none' | 'preserved';
 }
 export type ConnectProductAccount = (input: {
-  readonly subject: string; readonly freshAccessToken: () => Promise<string | null>;
+  readonly subject: string; readonly freshIdentityToken: () => Promise<string | null>;
   readonly signal: AbortSignal; readonly openExistingAccount?: boolean;
 }) => Promise<ProductAccountConnection>;
 export type ProductAuthConfig = Readonly<{kind: 'disabled' | 'invalid'}> |
@@ -42,7 +42,7 @@ export interface ProductAuth {
   sendEmailCode(email: string): Promise<void>;
   verifyEmailCode(code: string): Promise<void>;
   loginWithProvider(provider: 'google' | 'x'): Promise<void>;
-  freshAccessToken(expectedSubject: string): Promise<string | null>;
+  freshIdentityToken(expectedSubject: string): Promise<string | null>;
   openExistingAccount(): Promise<void>;
   retry(): Promise<void>;
   logout(): Promise<boolean>;
@@ -53,7 +53,7 @@ const unavailable: ProductAuth = Object.freeze({enabled: false, ready: true, bus
   phase: 'unconfigured', subject: null, accountId: null, accountAccess: null, apiBase: null, email: null,
   errorCode: null, guestDisposition: null, lastSuccessfulMethod: null, logins: [],
   sendEmailCode: async () => {}, verifyEmailCode: async () => {}, loginWithProvider: async () => {},
-  freshAccessToken: async () => null, openExistingAccount: async () => {}, retry: async () => {}, logout: async () => true, cancel() {},
+  freshIdentityToken: async () => null, openExistingAccount: async () => {}, retry: async () => {}, logout: async () => true, cancel() {},
 });
 export const ProductAuthContext = createContext<ProductAuth>(unavailable);
 export function useProductAuth(): ProductAuth {return useContext(ProductAuthContext);}
@@ -152,7 +152,7 @@ function Bridge({sdk, config, connectAccount, children}: {sdk: ProductAuthSdkPor
     try {local?.setItem(memoryKey, value);} catch { /* Authentication does not depend on remembering a button. */ }
     removePending();
   }, [local, memoryKey, removePending]);
-  const freshAccessToken = useCallback((expectedSubject: string) => reader.read(expectedSubject, () => nativeRef.current.getAccessToken()), [reader]);
+  const freshIdentityToken = useCallback((expectedSubject: string) => reader.read(expectedSubject, () => nativeRef.current.getIdentityToken()), [reader]);
   useEffect(() => {
     live.current = true; reader.observe(subjectRef.current);
     if (operation.current?.kind === 'oauth' && resume.current) operation.current.generation = generation.current;
@@ -200,18 +200,18 @@ function Bridge({sdk, config, connectAccount, children}: {sdk: ProductAuthSdkPor
     const identityEpoch = nativeEpoch.current, attempt = generation.current;
     const current = () => live.current && !abort.signal.aborted && generation.current === attempt &&
       nativeEpoch.current === identityEpoch && subjectRef.current === subject;
-    const access = async () => current() ? freshAccessToken(subject) : null;
+    const access = async () => current() ? freshIdentityToken(subject) : null;
     setPhase('connecting'); setError(null);
     void (async () => {
       try {
         for (let tries = 0; ; tries++) {
           try {
-            const result = await connectRef.current({subject, freshAccessToken: access, signal: abort.signal,
+            const result = await connectRef.current({subject, freshIdentityToken: access, signal: abort.signal,
               ...(existingChoice.current ? {openExistingAccount: true} : {})});
             if (!current()) return;
             if (!uuid.test(result.accountId) || result.guestDisposition !== undefined &&
                 !['claimed', 'none', 'preserved'].includes(result.guestDisposition)) throw new Error('Invalid account binding');
-            setConnection({subject, accountId: result.accountId, freshAccessToken: access, signal: abort.signal,
+            setConnection({subject, accountId: result.accountId, freshIdentityToken: access, signal: abort.signal,
               guestDisposition: result.guestDisposition ?? 'none'});
             operation.current = null; setPhase('authenticated'); setEmail(null); emailRef.current = null;
             remember(subject);
@@ -232,7 +232,7 @@ function Bridge({sdk, config, connectAccount, children}: {sdk: ProductAuthSdkPor
       } finally {if (controller.current === abort) opening.current = false;}
     })();
     return () => {abort.abort(); if (controller.current === abort) {controller.current = null; opening.current = false;}};
-  }, [subject, native.ready, nativeEpoch.current, retryEpoch, freshAccessToken, remember]);
+  }, [subject, native.ready, nativeEpoch.current, retryEpoch, freshIdentityToken, remember]);
 
   const hasConnection = connection?.subject === subject && !connection.signal.aborted;
   useEffect(() => {if (hasConnection && subject) remember(subject);});
@@ -318,7 +318,7 @@ function Bridge({sdk, config, connectAccount, children}: {sdk: ProductAuthSdkPor
     errorCode: native.error ? 'PRODUCT_AUTH_UNAVAILABLE' : errorCode,
     guestDisposition: hasConnection ? connection.guestDisposition : null, lastSuccessfulMethod: lastMethod,
     logins: hasConnection ? native.user?.logins ?? [] : [],
-    sendEmailCode, verifyEmailCode, loginWithProvider, freshAccessToken, openExistingAccount, retry, logout, cancel};
+    sendEmailCode, verifyEmailCode, loginWithProvider, freshIdentityToken, openExistingAccount, retry, logout, cancel};
   return <ProductAuthContext.Provider value={value}>{children}</ProductAuthContext.Provider>;
 }
 

@@ -69,7 +69,7 @@ async function harness(options: {hash?: string; initial?: WorkdayJourney; draftR
   Object.defineProperty(dom.window.navigator, 'locks', {value: {request: async (_key: string, _options: unknown, callback: () => Promise<unknown>) => callback()}});
   const calls: Call[] = [], storage = new Store(); let state = options.initial ?? journey(); let storyDone = false;
   const account: ProductAccountAccess = {subject: 'did:privy:workdayWorkspace', accountId: '22222222-2222-4222-8222-222222222222',
-    signal: new AbortController().signal, freshAccessToken: async () => 'test.account.proof'};
+    signal: new AbortController().signal, freshIdentityToken: async () => 'test.account.proof'};
   const fetcher: typeof fetch = async (input, init = {}) => {
     const call: Call = {path: new URL(String(input), 'https://trimmy.example').pathname.replace(/^\/api/, ''), method: init.method ?? 'GET',
       body: init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null, headers: new Headers(init.headers)};

@@ -43,7 +43,7 @@ export function useFollowedStocks(): FollowedStocksWorkspace {
     const created = new FollowedStocksStore({
       subject,
       currentSubject: () => authRef.current.subject,
-      accessToken: expected => authRef.current.freshAccessToken(expected),
+      accessToken: expected => authRef.current.freshIdentityToken(expected),
       apiBaseUrl: apiOrigin,
     });
     setStore(created);

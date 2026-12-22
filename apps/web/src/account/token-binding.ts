@@ -1,3 +1,8 @@
+import {identityTokenClaims} from './identity-token.js';
+
+/** Device clocks drift. The API verifies the token; this only binds it to its user. */
+const CLOCK_SKEW_SECONDS = 300;
+
 export function validPrivySubject(subject: unknown): subject is string {
   return typeof subject === 'string' &&
     /^did:privy:[A-Za-z0-9]{1,128}$/.exec(subject)?.[0] === subject;
@@ -39,8 +44,9 @@ export class IdentityBoundTokenReader {
 }
 
 function tokenMatches(token: string | null, subject: string, appId: string, now: number): boolean {
-  if (token === null || token.length > 8185 ||
-      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.exec(token)?.[0] !== token) return false;
+  // An access token states no linked accounts and is refused: it can sign, so it is never sent.
+  const times = identityTokenClaims(token);
+  if (token === null || times === null) return false;
   try {
     const parts = token.split('.');
     const decode = (part: string): Record<string, unknown> | null => {
@@ -52,12 +58,9 @@ function tokenMatches(token: string | null, subject: string, appId: string, now:
     const header = decode(parts[0]!);
     const claims = decode(parts[1]!);
     if (!header || !claims) return false;
-    const exp = claims['exp'], iat = claims['iat'], sid = claims['sid'];
+    const seconds = Math.floor(now / 1000);
     return header['alg'] === 'ES256' && header['typ'] === 'JWT' &&
       claims['sub'] === subject && claims['aud'] === appId && claims['iss'] === 'privy.io' &&
-      typeof exp === 'number' && Number.isSafeInteger(exp) && exp > Math.floor(now / 1000) &&
-      typeof iat === 'number' && Number.isSafeInteger(iat) && iat > 0 &&
-      iat <= Math.floor(now / 1000) && exp > iat &&
-      typeof sid === 'string' && /^[A-Za-z0-9_-]{1,256}$/.exec(sid)?.[0] === sid;
+      times.expiresAt > seconds && times.issuedAt > 0 && times.issuedAt <= seconds + CLOCK_SKEW_SECONDS;
   } catch { return false; }
 }

@@ -128,7 +128,7 @@ async function harness({sample = true}: {sample?: boolean} = {}) {
       enabled: true, ready: true, authenticated: subject !== null, subject, apiOrigin, errorCode: null, busy: false,
       login() {},
       async logout() {root.render(tree(null));},
-      async freshAccessToken(expected) {return current === expected ? expected === A ? tokenA : tokenB : null;},
+      async freshIdentityToken(expected) {return current === expected ? expected === A ? tokenA : tokenB : null;},
     };
     return createElement(PracticeAccountAuthContext.Provider, {value: auth},
       createElement(Fragment, null, createElement(App), createElement(Probe)));

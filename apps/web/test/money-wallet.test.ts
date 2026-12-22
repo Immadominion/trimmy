@@ -4,7 +4,7 @@ import {bytesToBase64, parseTransaction} from '../src/product/money/solana-wire.
 import {AccountWalletClient} from '../src/product/money/wallet-client.js';
 import {coherentHoldings, MoneyWallet, WalletSignError} from '../src/product/money/wallet-controller.js';
 import {createProductWalletSdk, embeddedSolanaWallets, type EmbeddedSolanaSnapshot} from '../src/product/money/wallet-sdk-loader.js';
-import {ACCOUNT_ID, SUBJECT, contextJson, holdingsJson, message, signer, signSlot, unsigned} from './support/money-fixtures.js';
+import {ACCOUNT_ID, ONDO_AAPL, SUBJECT, contextJson, holdingsJson, message, signer, signSlot, tradeEntry, tradeMessage, unsigned} from './support/money-fixtures.js';
 
 function deferred<T>() {let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve};}
 interface Server {linked: string | null; holdingsWallet?: string; slot: number; fail?: 'network' | null; seen: {url: string; init: RequestInit}[]}
@@ -30,8 +30,8 @@ async function setup(options: {linked?: boolean; privyWallets?: number} = {}) {
       if (privy.sign) return privy.sign(bytes);
       return signSlot(bytes, parseTransaction(bytes).signers.indexOf(address), user);
     }});
-  const access = {subject: SUBJECT, accountId: ACCOUNT_ID, signal: identity.signal, freshAccessToken: async () => identity.signal.aborted ? null : 'aaa.bbb.ccc'};
-  const client = new AccountWalletClient({baseUrl: '/api', accountId: ACCOUNT_ID, bearer: access.freshAccessToken, fetch});
+  const access = {subject: SUBJECT, accountId: ACCOUNT_ID, signal: identity.signal, freshIdentityToken: async () => identity.signal.aborted ? null : 'aaa.bbb.ccc'};
+  const client = new AccountWalletClient({baseUrl: '/api', accountId: ACCOUNT_ID, bearer: access.freshIdentityToken, fetch});
   const wallet = new MoneyWallet({access, client, embedded: snapshot, signingTimeoutMs: 200});
   return {user, server, privy, identity, wallet};
 }
@@ -82,41 +82,77 @@ test('setup refuses more than one embedded wallet and an account that changes mi
   assert.equal(await signedOut.wallet.setUpWallet(), 'unavailable'); assert.equal(signedOut.privy.creates, 0);
 });
 
+test('an address to receive money at needs the API and this device’s own wallet to agree', async () => {
+  const {user, privy, identity, wallet} = await setup();
+  assert.equal(wallet.depositAddress, null, 'nothing before the API names a wallet');
+  await wallet.refresh();
+  assert.deepEqual(wallet.depositAddress, {status: 'ready', address: user.address});
+  privy.ready = false; assert.deepEqual(wallet.depositAddress, {status: 'checking'}); privy.ready = true;
+  const own = privy.wallets;
+  for (const wallets of [[], [(await signer()).address], [user.address, (await signer()).address]]) {
+    privy.wallets = wallets; assert.deepEqual(wallet.depositAddress, {status: 'unconfirmed'});
+  }
+  privy.wallets = own; privy.subject = 'did:privy:other';
+  assert.deepEqual(wallet.depositAddress, {status: 'unconfirmed'});
+  privy.subject = SUBJECT; identity.abort();
+  assert.equal(wallet.depositAddress, null);
+});
+
 test('signing fills only the user slot of the exact reviewed RFQ transaction and re-checks the account and wallet', async () => {
   const {user, privy, identity, wallet} = await setup();
   await wallet.refresh();
   const maker = await signer();
-  const transaction = bytesToBase64(unsigned(message([maker.address, user.address], {version: 0}), 2));
+  const transaction = bytesToBase64(unsigned(await tradeMessage({wallet: user.address, maker: maker.address}), 2)), trade = tradeEntry();
   const expiresAt = new Date(Date.now() + 30_000).toISOString();
-  const signed = await wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq'});
+  const signed = await wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq', trade});
   assert.equal(parseTransaction(Uint8Array.from(atob(signed), char => char.charCodeAt(0))).signatures[0]!.every(byte => byte === 0), true);
   const code = (promise: Promise<unknown>) => promise.then(() => 'signed', (error: WalletSignError) => error.code);
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt: new Date(Date.now() - 1).toISOString(), route: 'rfq'})), 'QUOTE_EXPIRED');
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: maker.address, transaction, expiresAt, route: 'rfq'})), 'WALLET_CHANGED');
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator'})), 'INVALID_TRANSACTION');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt: new Date(Date.now() - 1).toISOString(), route: 'rfq', trade})), 'QUOTE_EXPIRED');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: maker.address, transaction, expiresAt, route: 'rfq', trade})), 'WALLET_CHANGED');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator', trade})), 'INVALID_TRANSACTION');
   privy.sign = async bytes => {const out = await signSlot(bytes, 1, user); out[out.length - 1] = out.at(-1)! ^ 1; return out;};
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq'})), 'SIGNATURE_MISMATCH');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq', trade})), 'SIGNATURE_MISMATCH');
   privy.sign = async bytes => {const out = await signSlot(bytes, 1, user); return signSlot(out, 0, maker);};
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq'})), 'SIGNATURE_MISMATCH',
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq', trade})), 'SIGNATURE_MISMATCH',
     'a wallet that also fills the market maker slot is refused');
   privy.sign = async bytes => {privy.subject = 'did:privy:other'; return signSlot(bytes, 1, user);};
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq'})), 'ACCOUNT_CHANGED');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq', trade})), 'ACCOUNT_CHANGED');
   privy.subject = SUBJECT; privy.sign = null;
   identity.abort();
-  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq'})), 'ACCOUNT_CHANGED');
+  assert.equal(await code(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'rfq', trade})), 'ACCOUNT_CHANGED');
+});
+
+test('a trade the person did not enter never reaches the wallet', async () => {
+  const {user, privy, wallet} = await setup();
+  await wallet.refresh();
+  const stranger = await signer(), trade = tradeEntry();
+  const expiresAt = new Date(Date.now() + 30_000).toISOString();
+  const genuine = bytesToBase64(unsigned(await tradeMessage({wallet: user.address}), 1));
+  const base = {wallet: user.address, transaction: genuine, expiresAt, route: 'aggregator' as const};
+  // Someone else's trade, a larger one, and a transaction that is no trade at all.
+  const larger = bytesToBase64(unsigned(await tradeMessage({wallet: user.address, amountRaw: '5000001'}), 1));
+  const another = bytesToBase64(unsigned(await tradeMessage({wallet: user.address, mint: ONDO_AAPL}), 1));
+  const notATrade = bytesToBase64(unsigned(message([user.address], {version: 0}), 1));
+  for (const request of [{...base, trade: {...trade, minimumOutputAmountRaw: '1960000'}}, {...base, trade: {...trade, outputMint: stranger.address}},
+    {...base, transaction: larger, trade}, {...base, transaction: another, trade}, {...base, transaction: notATrade, trade}]) {
+    await assert.rejects(wallet.signReviewedTransaction(request), (error: WalletSignError) => error.code === 'INVALID_TRANSACTION');
+  }
+  assert.equal(privy.signs, 0, 'the wallet is never asked'); assert.equal(wallet.state.signing, false);
+  await wallet.signReviewedTransaction({...base, trade});
+  assert.equal(privy.signs, 1);
 });
 
 test('a slow wallet times out without releasing the signing lock until the wallet itself settles', async () => {
   const {user, privy, wallet} = await setup();
   await wallet.refresh();
-  const transaction = bytesToBase64(unsigned(message([user.address]), 1));
+  const transaction = bytesToBase64(unsigned(await tradeMessage({wallet: user.address}), 1)), trade = tradeEntry();
   const expiresAt = new Date(Date.now() + 30_000).toISOString();
   const slow = deferred<Uint8Array>();
   privy.sign = () => slow.promise;
-  await assert.rejects(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator'}),
+  await assert.rejects(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator', trade}),
     (error: WalletSignError) => error.code === 'SIGNING_TIMEOUT');
   assert.equal(wallet.state.signing, true);
-  await assert.rejects(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator'}),
+  await assert.rejects(wallet.signReviewedTransaction({wallet: user.address, transaction, expiresAt, route: 'aggregator', trade}),
     (error: WalletSignError) => error.code === 'WALLET_BUSY');
   slow.resolve(new Uint8Array(0)); await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(wallet.state.signing, false); assert.equal(privy.signs, 1);

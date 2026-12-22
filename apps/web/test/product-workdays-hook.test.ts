@@ -49,7 +49,7 @@ async function harness(initial = journey(), completed: () => Promise<void> = asy
     return Response.json({journey: server});
   }});
   const makeSession = (subject = 'did:privy:accountA') => new PracticeSession({client, storage, locks, crypto: webcrypto as unknown as PracticeCrypto,
-    account: {subject, accountId: '11111111-1111-4111-8111-111111111111', signal: new AbortController().signal, freshAccessToken: async () => 'test.proof'}});
+    account: {subject, accountId: '11111111-1111-4111-8111-111111111111', signal: new AbortController().signal, freshIdentityToken: async () => 'test.proof'}});
   let session = makeSession(), state!: WorkdaysState;
   function Probe() {state = useWorkdays(session, true, 'work', completed); return createElement('div', null, state.journey?.completedCount ?? 'loading');}
   const root = createRoot(dom.window.document.getElementById('root')!);

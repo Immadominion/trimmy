@@ -9,7 +9,6 @@ import {art} from '../ui.js';
 import {shortenAddress} from './amounts.js';
 import {requestRealAfterSignIn, useMoney} from './money-api.js';
 import {qrMatrix} from './qr-matrix.js';
-import {walletAddress} from './wallet-controller.js';
 import {useT} from '../../i18n/react.js';
 import type {MessageKey} from '../../i18n/runtime.js';
 import {useBackCloses} from '../use-back-closes';
@@ -73,8 +72,8 @@ export function FundWalletSheet({onClose}: {onClose(): void}) {
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const state = money.wallet, address = walletAddress(state);
-  const walletIssue = state.context?.embeddedSolanaWallet.status === 'ambiguous' ? tr('money.fund.walletUnconfirmed')
+  const state = money.wallet, deposit = money.depositAddress, address = deposit?.status === 'ready' ? deposit.address : null;
+  const walletIssue = state.context?.embeddedSolanaWallet.status === 'ambiguous' || deposit?.status === 'unconfirmed' ? tr('money.fund.walletUnconfirmed')
     : state.phase === 'offline' && !navigator.onLine ? tr('money.fund.offline')
     // Once checked, the last outcome stays while a poll runs, so a failing wallet does not flicker every 8 seconds.
     : state.checked && state.context === null ? tr('money.fund.walletFailed') : null;

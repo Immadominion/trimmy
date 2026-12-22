@@ -7,6 +7,7 @@
 import {AccountDataError} from '../../account/account-data-models.js';
 import type {ProductAccountAccess} from '../product-auth.js';
 import {checkSignedTransaction, planSigning, TransactionCheckError} from './solana-wire.js';
+import {checkTradeTransaction} from './trade-transaction-policy.js';
 import type {AccountWalletClient} from './wallet-client.js';
 import {holdingsSlots, type AccountContextSnapshot, type HoldingsSnapshot} from './wallet-models.js';
 import type {EmbeddedSolanaSnapshot} from './wallet-sdk-loader.js';
@@ -27,6 +28,21 @@ export interface WalletState {
   readonly signing: boolean;
 }
 export type WalletSetupOutcome = 'ready' | 'awaiting-server' | 'unavailable' | 'account-changed';
+/** What a trade must match before the wallet signs it: the person's own entry and the minimum they were shown. */
+export interface TradeToSign {
+  readonly side: 'buy' | 'sell';
+  readonly inputMint: string;
+  readonly outputMint: string;
+  readonly inputAmountRaw: string;
+  readonly minimumOutputAmountRaw: string;
+}
+interface ReviewedTransactionBase {
+  readonly wallet: string; readonly transaction: string; readonly expiresAt: string; readonly route: 'aggregator' | 'rfq' | null;
+}
+/** A send, already checked by the send policy, or a trade with the entry it must match. Never neither. */
+export type ReviewedTransactionRequest = ReviewedTransactionBase &
+  ({readonly purpose: 'send'; readonly trade?: undefined} | {readonly purpose?: undefined; readonly trade: TradeToSign});
+
 export class WalletSignError extends Error {
   constructor(readonly code: 'ACCOUNT_CHANGED' | 'QUOTE_EXPIRED' | 'WALLET_UNAVAILABLE' | 'WALLET_CHANGED' | 'WALLET_BUSY' |
     'SIGNING_CANCELLED' | 'SIGNING_TIMEOUT' | 'INVALID_TRANSACTION' | 'SIGNATURE_MISMATCH') {super(code); this.name = 'WalletSignError';}
@@ -46,6 +62,9 @@ export function walletAddress(state: WalletState): string | null {
   const wallet = state.context?.embeddedSolanaWallet;
   return wallet?.status === 'candidate' ? wallet.address : null;
 }
+
+/** Where money may be sent to reach this account: only an address this device's own wallet has too. */
+export type DepositAddress = {readonly status: 'ready'; readonly address: string} | {readonly status: 'checking' | 'unconfirmed'};
 
 export interface MoneyWalletOptions {
   readonly access: ProductAccountAccess;
@@ -74,6 +93,19 @@ export class MoneyWallet {
     const state = this.#state;
     return state.phase === 'ready' && state.freshUntil !== null && at < state.freshUntil &&
       (state.holdings === null || this.#observesFloor(state.holdings));
+  }
+  /**
+   * The address to receive money at, or null before the API names a wallet. The API's
+   * word alone is not enough: money sent to a wrong address cannot come back, so it is
+   * shown only when Privy, on this device, holds the same wallet for the same person.
+   */
+  get depositAddress(): DepositAddress | null {
+    const linked = walletAddress(this.#state);
+    if (linked === null || !this.current) return null;
+    const embedded = this.#options.embedded();
+    if (!embedded?.ready || embedded.subject === null) return {status: 'checking'};
+    return embedded.subject === this.#options.access.subject && embedded.wallets?.length === 1 && embedded.wallets[0]!.address === linked
+      ? {status: 'ready', address: linked} : {status: 'unconfirmed'};
   }
   get canSetUpWallet(): boolean {
     const embedded = this.#options.embedded();
@@ -177,7 +209,7 @@ export class MoneyWallet {
     let providerMayHaveRun = false;
     try {
       // A fresh bearer comes before the provider mutation; a cached session alone is not enough.
-      if (await access.freshAccessToken() === null || !current()) return 'account-changed';
+      if (await access.freshIdentityToken() === null || !current()) return 'account-changed';
       providerMayHaveRun = true;
       const address = await this.#withTimeout(this.#ensureSolanaWallet(subject), this.#options.setupTimeoutMs ?? 30_000, () => new SetupError('awaiting-server'));
       if (!current()) return 'account-changed';
@@ -219,9 +251,12 @@ export class MoneyWallet {
    * quote must still be valid before and after, the account and wallet must be
    * unchanged across the wallet call, and the result must fill only the user's
    * signer slot of the same message (an RFQ maker's slot stays empty).
+   *
+   * Nothing is signed on the API's word alone. A send has already passed the offline
+   * send policy in its own flow; a trade must pass the offline trade policy here,
+   * against what the person typed and was shown.
    */
-  async signReviewedTransaction(input: {readonly wallet: string; readonly transaction: string; readonly expiresAt: string;
-    readonly route: 'aggregator' | 'rfq' | null; readonly purpose?: 'send'}): Promise<string> {
+  async signReviewedTransaction(input: ReviewedTransactionRequest): Promise<string> {
     const {access} = this.#options, subject = access.subject;
     const expires = Date.parse(input.expiresAt);
     if (!this.current || !Number.isFinite(expires)) throw new WalletSignError('ACCOUNT_CHANGED');
@@ -230,12 +265,16 @@ export class MoneyWallet {
     const linked = walletAddress(this.#state);
     if (linked !== null && linked !== input.wallet) throw new WalletSignError('WALLET_CHANGED');
     let plan;
-    try {plan = planSigning(input.transaction, input.wallet, input.route);}
-    catch (error) {throw new WalletSignError(error instanceof TransactionCheckError && error.code === 'WALLET_NOT_SIGNER' ? 'WALLET_CHANGED' : 'INVALID_TRANSACTION');}
+    try {
+      plan = planSigning(input.transaction, input.wallet, input.route);
+      if (input.purpose !== 'send') {
+        await checkTradeTransaction({wallet: input.wallet, transaction: input.transaction, route: input.route, ...input.trade}, this.#now);
+      }
+    } catch (error) {throw new WalletSignError(error instanceof TransactionCheckError && error.code === 'WALLET_NOT_SIGNER' ? 'WALLET_CHANGED' : 'INVALID_TRANSACTION');}
     this.#sdkBusy = true; this.#patch({signing: true});
     let settled = true;
     try {
-      if (await access.freshAccessToken() === null || !this.current) throw new WalletSignError('ACCOUNT_CHANGED');
+      if (await access.freshIdentityToken() === null || !this.current) throw new WalletSignError('ACCOUNT_CHANGED');
       const matching = (): EmbeddedSolanaSnapshot => {
         const snapshot = this.#options.embedded();
         if (!snapshot?.ready || snapshot.subject !== subject || !this.current) throw new WalletSignError('ACCOUNT_CHANGED');

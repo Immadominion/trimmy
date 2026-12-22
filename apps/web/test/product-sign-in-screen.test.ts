@@ -19,7 +19,7 @@ async function harness(initial: Partial<ProductAuth> = {}) {
   let auth: ProductAuth = {enabled: true, ready: true, busy: false, authenticated: false, phase: 'ready', subject: null,
     accountId: null, accountAccess: null, apiBase: '/api', email: null, errorCode: null, guestDisposition: null, lastSuccessfulMethod: null,  logins: [],
     async sendEmailCode(value) {calls.send.push(value);}, async verifyEmailCode(value) {calls.verify.push(value);},
-    async loginWithProvider(value) {calls.providers.push(value);}, async freshAccessToken() {return null;},
+    async loginWithProvider(value) {calls.providers.push(value);}, async freshIdentityToken() {return null;},
     async openExistingAccount() {calls.existing++;}, async retry() {calls.retry++;}, async logout() {calls.logout++; return true;},
     cancel() {calls.cancel++;}, ...initial};
   const onBack = () => {calls.back++;}, onAccount = () => {calls.account++;};

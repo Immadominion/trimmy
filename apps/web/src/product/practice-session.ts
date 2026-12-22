@@ -144,7 +144,7 @@ export class PracticeSession {
   /** This desk's Authorization header for its own routes (linking usage events), or null without one. */
   async authorizationHeader(): Promise<string | null> {
     if (this.#account) {
-      const token = await this.#account.freshAccessToken();
+      const token = await this.#account.freshIdentityToken();
       return typeof token === 'string' && /^[A-Za-z0-9._~-]{1,16384}$/u.test(token) ? `Bearer ${token}` : null;
     }
     const guest = this.guest;

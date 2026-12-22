@@ -8,7 +8,7 @@ import {copyText, LiveOrderError, uncertainNetwork, type LiveOrder, type LiveOrd
 import {USDC_MINT} from './amounts.js';
 import type {TradingAsset, TradingIssuer} from './live-trading.js';
 import type {PendingOrderStore} from './stores.js';
-import {WalletSignError, type MoneyWallet} from './wallet-controller.js';
+import {WalletSignError, type MoneyWallet, type TradeToSign} from './wallet-controller.js';
 
 export type OrderPhase = 'checking' | 'entry' | 'previewing' | 'reviewed' | 'signing' | 'submitting' |
   'pending' | 'confirmed' | 'failed' | 'expired' | 'recovery-failed' | 'account-changed';
@@ -54,6 +54,9 @@ export class LiveOrderSession {
   readonly #listeners = new Set<() => void>();
   #busy = false; #restoring = false; #polling = false; #disposed = false;
   #uncertainId: string | null = null;
+  /** What the person asked for in this session, kept from their own entry: the order
+   * id it produced, and the side, tokens and amount a transaction must match to be signed. */
+  #entered: {readonly orderId: string; readonly trade: Omit<TradeToSign, 'minimumOutputAmountRaw'>} | null = null;
   #poll: ReturnType<typeof setTimeout> | null = null; #expiry: ReturnType<typeof setTimeout> | null = null;
   constructor(options: OrderSessionOptions) {this.#options = options; this.#now = options.now ?? Date.now;}
 
@@ -142,6 +145,8 @@ export class LiveOrderSession {
           terms.inputMint !== (side === 'sell' ? asset.mint : USDC_MINT) || terms.outputMint !== (side === 'sell' ? USDC_MINT : asset.mint)) {
         throw new LiveOrderError('INVALID_REVIEW');
       }
+      this.#entered = {orderId: order.id, trade: {side, inputAmountRaw: amountRaw,
+        inputMint: side === 'sell' ? asset.mint : USDC_MINT, outputMint: side === 'sell' ? USDC_MINT : asset.mint}};
       this.#set({phase: 'reviewed', order});
       this.#watchQuote();
     } catch (error) {
@@ -187,12 +192,19 @@ export class LiveOrderSession {
     const order = this.#state.order;
     if (!order || this.#busy || this.#state.phase !== 'reviewed' || !order.transaction || !this.#guard()) return;
     if (this.#now() >= Date.parse(order.expiresAt)) {this.expireQuote(); return;}
+    // Only an order this session asked for can be confirmed, and only against that entry.
+    const entered = this.#entered;
+    if (entered === null || entered.orderId !== order.id) {
+      this.#set({phase: 'entry', order: null, notice: {key: 'money.notice.verifiedQuote'}, noticeCode: 'INVALID_REVIEW'});
+      return;
+    }
     this.#busy = true;
     this.#set({phase: 'signing', notice: null, noticeCode: null});
     let dispatched = false;
     try {
       const signed = await this.#options.wallet.signReviewedTransaction({wallet: order.wallet, transaction: order.transaction,
-        expiresAt: order.expiresAt, route: order.terms.route});
+        expiresAt: order.expiresAt, route: order.terms.route,
+        trade: {...entered.trade, minimumOutputAmountRaw: order.terms.minimumOutputAmountRaw}});
       if (!this.#guard()) return;
       // Remember the id before dispatch: a lost reply can then only be reconciled, never resent.
       if (!this.#options.pending.remember(order.id)) throw new LiveOrderError('STORAGE_REQUIRED');

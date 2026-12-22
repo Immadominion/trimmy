@@ -30,7 +30,7 @@ type Reply = (call: Call) => Response | Promise<Response>;
 function setup(reply: Reply, timeoutMs = 1000) {
   const calls: Call[] = [], storage = new Store(), controller = new AbortController(); let tokens = 0;
   const account: PracticeAccountAccess = {subject: 'did:privy:existingAccount', accountId: ACCOUNT,
-    freshAccessToken: async () => `test.token.${++tokens}`, signal: controller.signal};
+    freshIdentityToken: async () => `test.token.${++tokens}`, signal: controller.signal};
   const client = new PracticeClient({baseUrl: '/api', timeoutMs, fetch: async (input, init = {}) => {
     const call = {path: String(input).slice(4), method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null,
       headers: new Headers(init.headers)}; calls.push(call);

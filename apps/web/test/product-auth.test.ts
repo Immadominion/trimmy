@@ -14,7 +14,7 @@ function deferred<T>() {let resolve!: (value: T) => void; let reject!: (reason: 
   const promise = new Promise<T>((done, fail) => {resolve = done; reject = fail;}); return {promise, resolve, reject};}
 function token(subject = SUBJECT) {
   const at = Math.floor(Date.now() / 1000), encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${encode({alg: 'ES256', typ: 'JWT'})}.${encode({sub: subject, aud: config.appId, iss: 'privy.io', sid: 'session', iat: at - 5, exp: at + 300})}.c3ludGhldGlj`;
+  return `${encode({alg: 'ES256', typ: 'JWT'})}.${encode({sub: subject, aud: config.appId, iss: 'privy.io', linked_accounts: '[]', iat: at - 5, exp: at + 300})}.c3ludGhldGlj`;
 }
 async function harness(options: {connect?: ConnectProductAccount; authenticated?: boolean; ready?: boolean;
   oauthHint?: {method: 'google' | 'x'; at: number}; strict?: boolean; config?: ProductAuthConfig} = {}) {
@@ -38,7 +38,7 @@ async function harness(options: {connect?: ConnectProductAccount; authenticated?
   let providerConfig: ComponentProps<ProductAuthSdkPort['PrivyProvider']> | null = null;
   const sdk: ProductAuthSdkPort = {
     PrivyProvider(props) {providerConfig = props; return props.children;},
-    usePrivy: () => ({...native, getAccessToken: () => implementations.token(), logout: () => implementations.logout()}),
+    usePrivy: () => ({...native, getIdentityToken: () => implementations.token(), logout: () => implementations.logout()}),
     useLoginWithEmail(callbacks) {emailCallbacks = callbacks; return {
       async sendCode({email}) {sent.push(email); await implementations.send(email);},
       async loginWithCode({code}) {codes.push(code); await implementations.verify(code);},
@@ -98,7 +98,7 @@ test('email OTP normalizes the address, guards duplicate sends, and waits for ba
     await h.run(() => account.resolve({accountId: ACCOUNT, guestDisposition: 'claimed'}));
     assert.equal(h.auth.authenticated, true); assert.equal(h.auth.accountId, ACCOUNT); assert.equal(h.auth.guestDisposition, 'claimed');
     assert.equal(h.auth.lastSuccessfulMethod, 'email'); assert.equal(domRemembered(h.dom), 'email');
-    assert.equal(await (h.auth as ProductAuth).accountAccess?.freshAccessToken(), token());
+    assert.equal(await (h.auth as ProductAuth).accountAccess?.freshIdentityToken(), token());
     assert.deepEqual(h.providerConfig?.config.embeddedWallets, {ethereum: {createOnLogin: 'off'}, solana: {createOnLogin: 'off'}, disableAutomaticMigration: true});
   } finally {await h.close();}
 });
@@ -185,7 +185,7 @@ test('restoration re-verifies the SDK identity with the backend without inventin
     assert.equal(h.requests.length, 1); assert.equal(h.auth.authenticated, true); assert.equal(domRemembered(h.dom), null);
     assert.equal(h.auth.accountAccess?.subject, SUBJECT);
     const access = h.auth.accountAccess!; await h.run(() => h.auth.logout()); await h.render();
-    assert.equal(access.signal.aborted, true); assert.equal(await access.freshAccessToken(), null);
+    assert.equal(access.signal.aborted, true); assert.equal(await access.freshIdentityToken(), null);
     assert.equal(h.auth.authenticated, false); assert.equal(h.auth.accountAccess, null);
   } finally {await h.close();}
 });
@@ -199,7 +199,7 @@ test('A to B to A identity changes abort late backend results and cannot revive 
     h.native.user = {id: SUBJECT}; await h.render();
     await h.run(() => account.resolve({accountId: ACCOUNT}));
     assert.equal(h.auth.authenticated, false); assert.equal(h.auth.accountId, null); assert.equal(h.requests.length, 1);
-    assert.equal(await first.freshAccessToken(), null);
+    assert.equal(await first.freshIdentityToken(), null);
   } finally {await h.close();}
 });
 
@@ -208,7 +208,7 @@ test('SDK readiness loss aborts verified account access and requires a fresh bac
   try {
     const previous = h.auth.accountAccess!;
     h.native.ready = false; await h.render();
-    assert.equal(previous.signal.aborted, true); assert.equal(await previous.freshAccessToken(), null);
+    assert.equal(previous.signal.aborted, true); assert.equal(await previous.freshIdentityToken(), null);
     assert.equal(h.auth.phase, 'restoring'); assert.equal(h.auth.accountAccess, null);
     h.native.ready = true; await h.render();
     assert.equal(h.requests.length, 2); assert.equal(h.auth.authenticated, true);
