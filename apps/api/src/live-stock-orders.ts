@@ -3,6 +3,7 @@ import {address, getAddressEncoder, getBase58Decoder, getTransactionDecoder, get
 import type {Pool} from 'pg';
 import type {FastifyInstance, FastifyRequest, FastifyReply} from 'fastify';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
+import {RequestBudget} from './request-budget.js';
 import type {PrivyLinkedIdentityResolution} from './privy-linked-identities.js';
 import type {PracticeIdentity} from './practice-identity.js';
 import {STOCK_ASSET_ID_PATTERN,STOCK_MINT_PATTERN,STOCK_TRADING_ASSETS,findStockTradingAsset,findStockTradingAssetByMint,stockTradingAssets} from './stock-trading-catalog.js';
@@ -126,6 +127,9 @@ function reportedTransactionError(value:unknown):boolean {
 // Jupiter's 0.01 SOL sponsorship heuristic is NOT a minimum trading balance:
 // self-paid orders can still be built below it. Never infer solvency from it.
 export const LIVE_STOCK_MIN_SOL_LAMPORTS = 5_000;
+/** Under this balance Jupiter wants to sponsor the network fee. A small order it will
+ * not sponsor gets no quote at all, with no error code, so SOL is what is missing. */
+const JUPITER_SPONSORS_BELOW_LAMPORTS = 10_000_000;
 /** An issuer can raise its Token-2022 transfer fee after admission. Never open a
  * position above the fee disclosed at admission; selling out stays possible
  * (review and simulation already price the fee into the reviewed terms). */
@@ -272,6 +276,7 @@ export class LiveStockOrders {
     fail(route==='rfq' && /minimum trade size/i.test(providerText) && state.status==='open'?'BELOW_MINIMUM':'MARKET_CLOSED');
    }
    if(payload?.router && payload.router!==expectedRouter)fail('NO_ROUTE');
+   if(!payload?.router && !payload?.transaction && payload?.errorCode===undefined && balance.value<JUPITER_SPONSORS_BELOW_LAMPORTS)fail('ADD_SOL');
    if(!payload?.transaction)fail(payload?.errorCode===1?(buying?'ADD_USDC':'INSUFFICIENT_HOLDINGS'):[2,3].includes(payload?.errorCode)?'ADD_SOL':'NO_ROUTE');
    if(route==='rfq') {
     // The market maker pays the network fee; the user pays only rent for their own
@@ -464,11 +469,19 @@ function publicOrder(order:LiveOrder|null) {
 }
 export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockAdapters) {
  const noQuery={type:'object',additionalProperties:false,properties:{}};
- async function run(request:FastifyRequest,reply:FastifyReply,operation:(user:string,wallet:string)=>Promise<LiveOrder|null>,financial=false) {
+ // Taken before any wallet check or RPC read. Quotes stop short of a person's
+ // wallet check budget, which leaves room to send a signed trade.
+ const budgets={status:new RequestBudget({perKey:60,global:1_200}),preview:new RequestBudget({perKey:12,global:240})};
+ async function run(request:FastifyRequest,reply:FastifyReply,operation:(user:string,wallet:string)=>Promise<LiveOrder|null>,kind:'status'|'preview'|'execute'='status') {
+  const financial=kind!=='status';
   reply.header('cache-control','no-store');
   if(!adapters || financial && !liveStockExecutionEnabled(adapters))return reply.code(503).send({code:'LIVE_UNAVAILABLE'});
   try {
    const account=await adapters.authenticate(request);if(!account)return reply.code(401).send({code:'ACCOUNT_REQUIRED'});
+   if(kind!=='execute' && !budgets[kind].take(account.userId))fail('LIVE_BUSY');
+   // Looking up an order needs the account only. The app asks every few seconds while
+   // a trade confirms, so a wallet check each time would exhaust that person's budget.
+   if(!financial)return {order:publicOrder(await operation(account.userId,''))};
    const identity=await adapters.identities.resolveFresh(account.identity);
    if(identity.subject!==account.identity.subject||identity.embeddedSolanaWallet.status!=='candidate')fail('WALLET_REQUIRED');
    return {order:publicOrder(await operation(account.userId,identity.embeddedSolanaWallet.address))};
@@ -481,7 +494,8 @@ export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockA
     'RECONCILIATION_PROGRAM_UNEXPECTED','RECONCILIATION_UNEXPECTED_MOVEMENT','RECONCILIATION_FEE_ACCOUNT_MISMATCH','SIMULATION_EFFECTS_MISMATCH'];
    const expiredReview=['STOCK_DRAFT_EXPIRED','LOOKUP_DRAFT_EXPIRED','LIFETIME_EXPIRED','SEMANTICS_DRAFT_EXPIRED',
     'RECONCILIATION_EXPIRED','SIMULATION_DRAFT_EXPIRED','SIMULATION_BLOCKHASH_EXPIRED','REVIEW_EXPIRED'];
-   const code=unavailableRoute.includes(rawCode)?'NO_ROUTE':expiredReview.includes(rawCode)?'QUOTE_EXPIRED':rawCode;
+   const code=unavailableRoute.includes(rawCode)?'NO_ROUTE':expiredReview.includes(rawCode)?'QUOTE_EXPIRED':
+    rawCode==='PRIVY_USER_RATE_LIMITED'?'LIVE_BUSY':rawCode;
    const known=['ACCOUNT_REQUIRED','WALLET_REQUIRED','ORDER_PENDING','QUOTE_EXPIRED','INVALID_REVIEW','INVALID_SIGNATURE','ADD_USDC','ADD_SOL','INSUFFICIENT_HOLDINGS','NO_ROUTE','FEE_TOO_HIGH','LIVE_BUSY','TRADE_LIMIT','APP_UPDATE_REQUIRED','TERMS_REQUIRED','MARKET_CLOSED','BELOW_MINIMUM','PRICE_OFF_MARKET','MARKET_INPUT_INVALID'];
    // Log only bounded internal reason codes, never provider payloads, tokens or signed transactions.
    const detail=error instanceof Error && 'code' in error ? error.code : null;
@@ -522,6 +536,6 @@ export function registerLiveStockRoutes(app:FastifyInstance,adapters?:LiveStockA
  app.get<{Params:{id:string}}>('/v1/trading/order/:id',{schema:{querystring:noQuery,params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}}}},(request,reply)=>run(request,reply,user=>adapters!.service.status(user,request.params.id)));
  app.get('/v1/trading/order',{schema:{querystring:noQuery}},(request,reply)=>run(request,reply,user=>adapters!.service.status(user)));
  app.post<{Body:StockEstimateInput&{termsAccepted?:StockTermsAcceptance}}>('/v1/trading/preview',{bodyLimit:2048,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['assetId','variantMint','side','amountRaw'],properties:{assetId:{type:'string',maxLength:100,pattern:STOCK_ASSET_ID_PATTERN.source},variantMint:{type:'string',pattern:STOCK_MINT_PATTERN.source},side:{enum:['buy','sell']},amountRaw:{type:'string',pattern:'^[1-9][0-9]{0,19}$'},
-   termsAccepted:{type:'object',additionalProperties:false,required:['issuerId','version'],properties:{issuerId:{enum:[...STOCK_ISSUER_IDS]},version:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}}}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.preview(user,wallet,request.body),true));
- app.post<{Body:{id:string;reviewDigest:string;signedTransaction:string}}>('/v1/trading/execute',{bodyLimit:4096,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['id','reviewDigest','signedTransaction'],properties:{id:{type:'string',format:'uuid'},reviewDigest:{type:'string',pattern:'^[0-9a-f]{64}$'},signedTransaction:{type:'string',minLength:88,maxLength:1644,pattern:'^[A-Za-z0-9+/]+={0,2}$'}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.execute(user,wallet,request.body.id,request.body.reviewDigest,request.body.signedTransaction),true));
+   termsAccepted:{type:'object',additionalProperties:false,required:['issuerId','version'],properties:{issuerId:{enum:[...STOCK_ISSUER_IDS]},version:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}}}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.preview(user,wallet,request.body),'preview'));
+ app.post<{Body:{id:string;reviewDigest:string;signedTransaction:string}}>('/v1/trading/execute',{bodyLimit:4096,schema:{querystring:noQuery,body:{type:'object',additionalProperties:false,required:['id','reviewDigest','signedTransaction'],properties:{id:{type:'string',format:'uuid'},reviewDigest:{type:'string',pattern:'^[0-9a-f]{64}$'},signedTransaction:{type:'string',minLength:88,maxLength:1644,pattern:'^[A-Za-z0-9+/]+={0,2}$'}}}}},(request,reply)=>run(request,reply,(user,wallet)=>adapters!.service.execute(user,wallet,request.body.id,request.body.reviewDigest,request.body.signedTransaction),'execute'));
 }

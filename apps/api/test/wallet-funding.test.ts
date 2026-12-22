@@ -160,9 +160,10 @@ describe('funding HTTP boundaries', () => {
   function setup(enabled = true) {
     const f = fixture();
     let authenticated = true, embedded = f.recipient.wallet, subject = 'did:privy:funding';
+    const identity = () => ({subject, embeddedSolanaWallet: {status: 'candidate', address: embedded}}) as never;
     const adapters: WalletTransferAdapters = {service: f.service, executionEnabled: enabled, fundingEnabled: true,
       authenticate: async () => authenticated ? {userId: 'u1', identity: {subject: 'did:privy:funding'}} as never : null,
-      identities: {resolveFresh: async () => ({subject, embeddedSolanaWallet: {status: 'candidate', address: embedded}}) as never}};
+      identities: {resolve: async () => identity(), resolveFresh: async () => identity()}};
     const app = buildApp({logger: false, walletTransfers: adapters});
     return {...f, app, setAuthenticated: (value: boolean) => {authenticated = value;}, setEmbedded: (value: string) => {embedded = value;},
       setSubject: (value: string) => {subject = value;}};
@@ -205,7 +206,8 @@ describe('funding HTTP boundaries', () => {
       const app = buildApp({logger: false, walletTransfers: {service, executionEnabled: true,
         ...(fundingEnabled !== undefined ? {fundingEnabled} : {}),
         authenticate: async () => assert.fail('disabled preview must not authenticate'),
-        identities: {resolveFresh: async () => assert.fail('disabled preview must not resolve identity')}}});
+        identities: {resolve: async () => assert.fail('disabled preview must not resolve identity'),
+          resolveFresh: async () => assert.fail('disabled preview must not resolve identity')}}});
       try {
         assert.equal((await app.inject({method: 'GET', url: WALLET_FUNDING_ROUTES.capabilities})).json().enabled, false);
         const response = await app.inject({method: 'POST', url: WALLET_FUNDING_ROUTES.preview, payload: body(f)});
