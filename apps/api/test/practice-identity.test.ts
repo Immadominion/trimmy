@@ -291,9 +291,17 @@ describe('Privy identity-token verification', () => {
     const seconds = Math.floor(Date.now() / 1000);
     assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 100) * 1000).resolveFresh(verifiedIdentity))
       .embeddedSolanaWallet.status, 'candidate');
-    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds + 600) * 1000).resolveFresh(verifiedIdentity),
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds + 300) * 1000).resolveFresh(verifiedIdentity),
       {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
-    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 600) * 1000).resolve(verifiedIdentity))
+    assert.equal((await tokenFirstLinkedIdentities(undefined, () => (seconds + 300) * 1000).resolve(verifiedIdentity))
       .embeddedSolanaWallet.status, 'candidate');
+    // An ordinary read trusts a token for ten minutes, then checks again; with nothing to check against, it stops.
+    const later = () => (seconds + 700) * 1000;
+    assert.equal((await tokenFirstLinkedIdentities(lookup, later).resolve(verifiedIdentity)).embeddedSolanaWallet.status, 'missing');
+    assert.deepEqual([ordinary, fresh], [1, 1]);
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, later).resolve(verifiedIdentity), {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
+    // A token dated in the future is never trusted.
+    await assert.rejects(tokenFirstLinkedIdentities(undefined, () => (seconds - 3_600) * 1000).resolve(verifiedIdentity),
+      {code: 'PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'});
   });
 });

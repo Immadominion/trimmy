@@ -21,26 +21,29 @@ export interface LinkedIdentitySource {
 
 /** A token this recent may stand in for a live lookup where none is configured. */
 const FRESH_TOKEN_SECONDS = 120;
+/** Ordinary reads take a token's word for this long. Linked accounts can change, and
+ * some of them decide what a person may see, so an older token is checked again. */
+const ORDINARY_TOKEN_SECONDS = 600;
 
 /**
- * Ordinary reads use the request's own verified identity token when it has one. A
- * read that must be fresh, before money moves or a linked account is relied on as
- * authority, still asks the provider: a token can be hours old. Where no lookup is
- * configured, only a token issued in the last two minutes counts as fresh.
+ * Ordinary reads use the request's own verified identity token while it is recent,
+ * and the provider lookup after that. A read that must be fresh, before money moves
+ * or a linked account is relied on as authority, always asks the provider. Where no
+ * lookup is configured the token is the only source: set its lifetime in Privy to ten
+ * minutes, and only one issued in the last two minutes counts as fresh.
  */
 export function tokenFirstLinkedIdentities(lookup?: LinkedIdentitySource, now: () => number = Date.now): LinkedIdentitySource {
-  const stated = (identity: PracticeIdentity): PrivyLinkedIdentityResolution | undefined => {
-    const links = verifiedLinksOf(identity);
-    return links !== undefined && links.subject === identity.subject ? links : undefined;
+  const stated = (identity: PracticeIdentity, maxAgeSeconds: number): PrivyLinkedIdentityResolution | undefined => {
+    const links = verifiedLinksOf(identity), issuedAt = verifiedLinksIssuedAt(identity);
+    if (links === undefined || issuedAt === undefined || links.subject !== identity.subject) return undefined;
+    const age = Math.floor(now() / 1000) - issuedAt;
+    return age >= 0 && age <= maxAgeSeconds ? links : undefined;
   };
   const unavailable = (): never => { throw new PrivyLinkedIdentityError('PRIVY_LINKED_IDENTITIES_NOT_CONFIGURED'); };
   return Object.freeze({
-    resolve: async (identity: PracticeIdentity) => stated(identity) ?? (lookup === undefined ? unavailable() : lookup.resolve(identity)),
-    resolveFresh: async (identity: PracticeIdentity) => {
-      if (lookup !== undefined) return lookup.resolveFresh(identity);
-      const links = stated(identity), issuedAt = verifiedLinksIssuedAt(identity);
-      const age = issuedAt === undefined ? Infinity : Math.floor(now() / 1000) - issuedAt;
-      return links !== undefined && age >= 0 && age <= FRESH_TOKEN_SECONDS ? links : unavailable();
-    },
+    resolve: async (identity: PracticeIdentity) => stated(identity, ORDINARY_TOKEN_SECONDS) ??
+      (lookup === undefined ? unavailable() : lookup.resolve(identity)),
+    resolveFresh: async (identity: PracticeIdentity) => lookup !== undefined ? lookup.resolveFresh(identity)
+      : stated(identity, FRESH_TOKEN_SECONDS) ?? unavailable(),
   });
 }
