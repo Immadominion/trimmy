@@ -7,7 +7,7 @@
 import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {amountRaw, percentFromBps, rawDecimal, ShareScale, signedLamports, solLabel, usdcLabel, USDC_DECIMALS} from './amounts.js';
 import {explorerUrl, type LiveOrder, type MoneyCopy} from './live-order-client.js';
-import {marketHours, marketLabel, uncapped, type DiscoveryVariantRef, type MarketState, type TradingAsset, type TradingCapabilities, type TradingIssuer} from './live-trading.js';
+import {isIssuerSite, marketHours, marketLabel, uncapped, type DiscoveryVariantRef, type MarketState, type TradingAsset, type TradingCapabilities, type TradingIssuer} from './live-trading.js';
 import {useMoney} from './money-api.js';
 import type {LiveOrderSession, OrderSessionState} from './order-session.js';
 import {coherentHoldings} from './wallet-controller.js';
@@ -42,7 +42,8 @@ export function IssuerCard({issuer, transferFeeBps, accepted, onAccepted, disabl
     {onAccepted && <label className="issuer-tick" htmlFor={checkbox}>
       <input id={checkbox} type="checkbox" checked={accepted === true} disabled={disabled} onChange={event => onAccepted(event.target.checked)}/>
       <span>{issuer.attestation.text}</span></label>}
-    <a className="issuer-terms" href={issuer.termsUrl} target="_blank" rel="noreferrer noopener">{tr('money.issuer.terms')}</a>
+    {isIssuerSite(issuer.termsUrl) &&
+      <a className="issuer-terms" href={issuer.termsUrl} target="_blank" rel="noreferrer noopener">{tr('money.issuer.terms')}</a>}
   </section>;
 }
 

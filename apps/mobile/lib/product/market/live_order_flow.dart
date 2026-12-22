@@ -924,10 +924,11 @@ class _LiveOrderFlowState extends State<LiveOrderFlow>
 
   Future<void> _openTerms(LiveTradingIssuer issuer) async {
     try {
-      if (!await launchUrl(
-        issuer.termsUrl,
-        mode: LaunchMode.externalApplication,
-      )) {
+      if (!isIssuerSite(issuer.termsUrl) ||
+          !await launchUrl(
+            issuer.termsUrl,
+            mode: LaunchMode.externalApplication,
+          )) {
         _notice((l10n, _) => l10n.liveOrderTermsOpenFailed);
       }
     } catch (_) {

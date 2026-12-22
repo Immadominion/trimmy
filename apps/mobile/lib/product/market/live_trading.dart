@@ -60,6 +60,24 @@ class LiveTradingAttestation {
   final String version, text;
 }
 
+/// The issuers' own sites. The API sends each issuer's terms link, and only a
+/// link to one of these is opened, so a tampered reply cannot send anyone to a
+/// copycat page. A new issuer's site is added here and in the web app.
+const _issuerSites = [
+  'backed.fi',
+  'backpack.exchange',
+  'ondo.finance',
+  'prestocks.com',
+  'tessera.pe',
+];
+
+bool isIssuerSite(Uri link) =>
+    link.scheme == 'https' &&
+    link.userInfo.isEmpty &&
+    _issuerSites.any(
+      (site) => link.host == site || link.host.endsWith('.$site'),
+    );
+
 /// Who issues a tradeable token and what a buyer accepts. Supplied by the
 /// execution API and shown before any quote, never inferred from a symbol.
 @immutable

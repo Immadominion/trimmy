@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {amountRaw, formatRawUnits, groupedDecimal, percentFromBps, rawDecimal, ShareScale, signedLamports, usdcDollars} from '../src/product/money/amounts.js';
-import {marketHours, marketLabel, marketTime, parseMarketState, parseTradingCapabilities, uncapped, type DiscoveryVariantRef} from '../src/product/money/live-trading.js';
+import {isIssuerSite, marketHours, marketLabel, marketTime, parseMarketState, parseTradingCapabilities, uncapped, type DiscoveryVariantRef} from '../src/product/money/live-trading.js';
 import {base58Decode, base58Encode, base64ToBytes, bytesToBase64, checkSignedTransaction, MAX_SIGNED_TRANSACTION_BASE64,
   parseTransaction, planSigning, TransactionCheckError} from '../src/product/money/solana-wire.js';
 import {parseHoldings} from '../src/product/money/wallet-models.js';
@@ -260,4 +260,12 @@ test('schema 3: every automatically admitted token, uncapped sells, and honest c
   const started = performance.now();
   for (let round = 0; round < 20; round++) for (const [index, list] of companies.entries()) caps.companyTradeable(`company-${index}`, list);
   assert.ok(performance.now() - started < 500, 'thousands of company checks stay well under half a second');
+});
+
+test("issuer terms link only to an issuer's own site", () => {
+  for (const link of ['https://assets.backed.fi/legal-documentation', 'https://docs.ondo.finance/ondo-stocks/eligibility',
+    'https://support.backpack.exchange/legal/general-legal/user-agreement', 'https://url.prestocks.com/terms-of-service',
+    'https://terms.tessera.pe/terms-and-conditions']) assert.equal(isIssuerSite(link), true, link);
+  for (const link of ['https://backed.fi.example/terms', 'https://notbacked.fi/terms', 'https://evil.example/backed.fi',
+    'https://backed.fi@evil.example/', 'http://assets.backed.fi/x', 'javascript:alert(1)', '']) assert.equal(isIssuerSite(link), false, link);
 });
