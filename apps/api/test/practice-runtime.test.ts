@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -166,4 +167,31 @@ test('an optional pinned database CA bundle is validated and never widens or wea
   // An empty variable means unset here, as it does for every other value.
   assert.deepEqual(readPracticeRuntimeConfig({...env, PRACTICE_DATABASE_CA: ''})!.database.ssl,
     {rejectUnauthorized: true});
+});
+
+test('a flood of guest requests leaves the connections for trades and transfers free', async () => {
+  // A database that accepts connections and never answers.
+  const open: Socket[] = [];
+  const server = createServer(socket => { open.push(socket); socket.on('error', () => {}); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const config = readPracticeRuntimeConfig(env)!;
+  const runtime = createPracticeRuntime({...config, database: {...config.database,
+    host: '127.0.0.1', port: (server.address() as AddressInfo).port, connectionTimeoutMillis: 1500}});
+  const reached = async (count: number) => {
+    for (let i = 0; i < 100 && open.length < count; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return open.length;
+  };
+  const waiting: Promise<unknown>[] = [];
+  try {
+    for (let i = 0; i < 40; i++) waiting.push(runtime.guestSessionRepository!.takeCreationAttempt('a'.repeat(64)).catch(() => {}));
+    assert.equal(await reached(5), 5, 'guests share five connections, however many ask');
+    waiting.push(runtime.orderRecoveryStore!.claim().catch(() => {}));
+    assert.equal(await reached(6), 6, 'an order still gets a connection of its own');
+  } finally {
+    for (const socket of open) socket.destroy();
+    await Promise.all(waiting);
+    await runtime.close();
+    server.close();
+  }
 });

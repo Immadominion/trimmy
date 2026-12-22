@@ -15,7 +15,7 @@
     "@solana-program/token-2022": "0.6.1",
     "@solana/kit": "5.5.1",
     "@trimmy/domain": "0.1.0",
-    "fastify": "5.12.4",
+    "fastify": "5.12.10",
     "pg": "8.23.0"
   },
   "devDependencies": {
