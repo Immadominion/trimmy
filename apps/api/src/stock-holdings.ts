@@ -18,7 +18,8 @@ const MAX_U64 = (1n << 64n) - 1n;
 const verifiedOwners = new WeakSet<object>();
 const DEFAULT_CACHE_TTL_MS = 3_000;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
-const DEFAULT_PER_USER_LIMIT = 6;
+/** The app rereads holdings around every trade, so a buy and a sale take several. */
+const DEFAULT_PER_USER_LIMIT = 12;
 const DEFAULT_GLOBAL_LIMIT = 120;
 const DEFAULT_MAX_TRACKED_USERS = 2_048;
 const DEFAULT_MAX_CACHED_ADDRESSES = 512;
