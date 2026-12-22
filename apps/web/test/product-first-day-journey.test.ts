@@ -52,7 +52,7 @@ test('reminder and money steps survive reload, finish once and never request a n
     await h.reload();
     assert.match(h.text(), /Your next move\./, 'the money choice survives reload');
     await h.escape();
-    assert.deepEqual(h.api.state.launches, ['paper-trade-confirmed', 'introduction-completed'], 'Back keeps free money and finishes once');
+    assert.deepEqual(h.api.state.launches, ['paper-trade-confirmed', 'introduction-completed'], 'Back keeps paper money and finishes once');
     assert.match(h.text(), /Your desk\./);
     await h.reload();
     assert.match(h.text(), /Your desk\./); assert.deepEqual(h.api.state.launches, ['paper-trade-confirmed', 'introduction-completed']);
@@ -73,6 +73,8 @@ test('Skip from the note reaches the account choice, which survives reload until
   const h = await harness();
   try {
     await h.app(); await h.click('Start my first day'); await h.click('Skip first day');
+    const confirm = h.dom.window.document.querySelector<HTMLButtonElement>('.workday-leave-dialog .text-button'); assert.ok(confirm, 'the × asks first');
+    await act(async () => {confirm.click();}); await h.flush();
     assert.deepEqual(h.api.state.launches, ['introduction-skipped']);
     assert.match(h.text(), /Your desk awaits\./);
     await h.reload(); assert.match(h.text(), /Your desk awaits\./);
@@ -121,7 +123,7 @@ test('a signed-in account opens Add money, or says plainly that deposits are not
       await h.pick('Keep it quiet'); await h.click('Continue'); await h.pick('Add money');
       assert.match(h.text(), /Your desk\./);
       if (wired) assert.deepEqual(opened, ['first-day']);
-      else assert.match(h.text(), /Adding money isn’t available on the web yet\. You can keep practicing with free money\./);
+      else assert.match(h.text(), /Adding money isn’t available on the web yet\. You can keep practicing with paper money\./);
     } finally {release(); await h.close();}
   }
 });

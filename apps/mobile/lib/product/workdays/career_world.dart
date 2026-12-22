@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import '../../l10n/l10n.dart';
 import '../../ui_review/review_feedback.dart';
 import '../../ui_review/review_animated_splash.dart';
 import '../design/product_theme.dart';
 import '../design/product_success_mark.dart';
+import '../shell/product_tab_top.dart';
 import 'workdays.dart';
 
 const careerScenery = [
@@ -78,7 +80,7 @@ class CareerWorld extends StatefulWidget {
   State<CareerWorld> createState() => _CareerWorldState();
 }
 
-class _CareerWorldState extends State<CareerWorld> {
+class _CareerWorldState extends State<CareerWorld> with ProductTabTopListener {
   final _scroll = ScrollController();
   bool _positioned = false;
   @override
@@ -93,7 +95,29 @@ class _CareerWorldState extends State<CareerWorld> {
     super.dispose();
   }
 
-  void _open(WorkAssignment? assignment) {
+  double _rowHeight() =>
+      300.0 +
+      (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 80;
+
+  /// Where the map opens: the current day, else the next one.
+  double _home(WorkJourney journey) => math.max(
+    0,
+    ((journey.current?.ordinal ??
+                    journey.upcoming?.ordinal ??
+                    journey.assignments.length) -
+                1) *
+            _rowHeight() -
+        24,
+  );
+
+  /// The Career tab tapped again goes back to today, not the top.
+  @override
+  void onTabTop() {
+    final journey = widget.controller.journey;
+    if (journey != null) productScrollTo(context, _scroll, _home(journey));
+  }
+
+  void _open(WorkAssignment? assignment, WorkUpcoming? upcoming) {
     final journey = widget.controller.journey!;
     ReviewFeedback.shared.workCue(WorkSound.paper);
     if (assignment != null && journey.unlocked(assignment)) {
@@ -116,12 +140,14 @@ class _CareerWorldState extends State<CareerWorld> {
                 children: [
                   Expanded(
                     child: Text(
-                      assignment?.title ?? 'The next neighbourhood',
+                      assignment?.title ??
+                          upcoming?.title ??
+                          context.l10n.careerWorldNextNeighbourhood,
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: context.l10n.commonClose,
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -129,14 +155,16 @@ class _CareerWorldState extends State<CareerWorld> {
               ),
               const SizedBox(height: 12),
               Text(
-                assignment?.brief ?? 'More assignments are on the way.',
+                assignment?.brief ??
+                    upcoming?.opensLabel(context.l10n, context.formats) ??
+                    context.l10n.careerWorldMoreOnTheWay,
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               if (assignment != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 18),
                   child: Text(
-                    'Complete day ${assignment.ordinal - 1} to open this desk.',
+                    context.l10n.careerWorldLockedHint(assignment.ordinal - 1),
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                 ),
@@ -151,6 +179,7 @@ class _CareerWorldState extends State<CareerWorld> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
+      final l10n = context.l10n;
       final journey = widget.controller.journey;
       if (journey == null) {
         return Center(
@@ -163,32 +192,25 @@ class _CareerWorldState extends State<CareerWorld> {
                 const SizedBox(height: 16),
                 Text(
                   widget.controller.loading
-                      ? 'Opening your week…'
-                      : 'Your assignments couldn’t load.',
+                      ? l10n.careerWorldLoading
+                      : l10n.careerWorldLoadFailed,
+                  textAlign: TextAlign.center,
                 ),
                 if (!widget.controller.loading)
                   TextButton(
                     onPressed: widget.controller.refresh,
-                    child: const Text('Try again'),
+                    child: Text(l10n.commonTryAgain),
                   ),
               ],
             ),
           ),
         );
       }
-      final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-      final rowHeight = 300.0 + (scale - 1) * 80;
+      final rowHeight = _rowHeight();
       if (!_positioned) {
         _positioned = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) {
-            _scroll.jumpTo(
-              math.max(
-                0,
-                ((journey.current?.ordinal ?? 1) - 1) * rowHeight - 24,
-              ),
-            );
-          }
+          if (mounted && _scroll.hasClients) _scroll.jumpTo(_home(journey));
         });
       }
       return RefreshIndicator(
@@ -201,6 +223,9 @@ class _CareerWorldState extends State<CareerWorld> {
           itemBuilder: (context, index) {
             final assignment = index < journey.assignments.length
                 ? journey.assignments[index]
+                : null;
+            final upcoming = journey.upcoming?.ordinal == index + 1
+                ? journey.upcoming
                 : null;
             final active =
                 assignment != null && assignment.id == journey.current?.id;
@@ -237,8 +262,8 @@ class _CareerWorldState extends State<CareerWorld> {
                           child: Text(
                             assignment?.district ??
                                 (index == 20
-                                    ? 'Beyond the first month'
-                                    : 'The city keeps growing'),
+                                    ? l10n.careerWorldBeyondFirstMonth
+                                    : l10n.careerWorldCityGrowing),
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(color: ProductColor.muted),
                           ),
@@ -250,7 +275,7 @@ class _CareerWorldState extends State<CareerWorld> {
                         height: 144,
                         child: ExcludeSemantics(
                           child: Image.asset(
-                            'assets/images/career_world/${assignment?.art ?? careerScenery[index % careerScenery.length]}.png',
+                            'assets/images/career_world/${assignment?.art ?? upcoming?.art ?? careerScenery[index % careerScenery.length]}.png',
                             fit: BoxFit.contain,
                             cacheWidth: 380,
                           ),
@@ -278,7 +303,7 @@ class _CareerWorldState extends State<CareerWorld> {
                           active: active,
                           done: done,
                           released: assignment != null,
-                          onTap: () => _open(assignment),
+                          onTap: () => _open(assignment, upcoming),
                         ),
                       ),
                       Positioned(
@@ -301,8 +326,8 @@ class _CareerWorldState extends State<CareerWorld> {
                                   if (active)
                                     Text(
                                       assignment.step == 0
-                                          ? 'START HERE'
-                                          : 'CONTINUE',
+                                          ? l10n.careerWorldStartHere
+                                          : l10n.careerWorldContinue,
                                       style: Theme.of(context)
                                           .textTheme
                                           .labelSmall
@@ -312,7 +337,9 @@ class _CareerWorldState extends State<CareerWorld> {
                                           ),
                                     ),
                                   Text(
-                                    assignment?.title ?? 'Coming later',
+                                    assignment?.title ??
+                                        upcoming?.title ??
+                                        l10n.careerWorldComingLater,
                                     textAlign: TextAlign.center,
                                     style: Theme.of(context)
                                         .textTheme
@@ -323,10 +350,22 @@ class _CareerWorldState extends State<CareerWorld> {
                                               : ProductColor.ink,
                                         ),
                                   ),
+                                  if (upcoming != null)
+                                    Text(
+                                      upcoming.opensLabel(
+                                        l10n,
+                                        context.formats,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: ProductColor.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
                                   if (done)
-                                    const Text(
-                                      'Filed',
-                                      style: TextStyle(
+                                    Text(
+                                      l10n.careerWorldFiled,
+                                      style: const TextStyle(
                                         color: ProductColor.gain,
                                         fontSize: 12,
                                       ),
@@ -366,6 +405,14 @@ class _DayNode extends StatefulWidget {
 
 class _DayNodeState extends State<_DayNode>
     with SingleTickerProviderStateMixin {
+  /// Pressed: the tile sinks into its shadow, so a tap visibly lands.
+  bool _pressed = false;
+  void _press(bool value) {
+    if (value != _pressed) {
+      setState(() => _pressed = value);
+    }
+  }
+
   late final _motion = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1450),
@@ -411,19 +458,22 @@ class _DayNodeState extends State<_DayNode>
     ),
     child: Semantics(
       button: true,
-      label:
-          'Day ${widget.number}, ${widget.done
-              ? 'filed'
-              : widget.active
-              ? 'current assignment'
-              : widget.released
-              ? 'locked'
-              : 'coming later'}',
+      label: widget.done
+          ? context.l10n.careerWorldDayFiled(widget.number)
+          : widget.active
+          ? context.l10n.careerWorldDayCurrent(widget.number)
+          : widget.released
+          ? context.l10n.careerWorldDayLocked(widget.number)
+          : context.l10n.careerWorldDayComingLater(widget.number),
       child: GestureDetector(
         onTap: widget.onTap,
+        onTapDown: (_) => _press(true),
+        onTapUp: (_) => _press(false),
+        onTapCancel: () => _press(false),
         child: Container(
           width: 84,
           height: 84,
+          transform: Matrix4.translationValues(0, _pressed ? 4 : 0, 0),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: widget.done
@@ -439,7 +489,7 @@ class _DayNodeState extends State<_DayNode>
                     : widget.active
                     ? const Color(0xFF7160C1)
                     : const Color(0xFFE2DEEC),
-                offset: const Offset(0, 6),
+                offset: Offset(0, _pressed ? 2 : 6),
               ),
               if (widget.active)
                 const BoxShadow(
@@ -563,7 +613,7 @@ class WorkdayEntry extends StatelessWidget {
         }
         return TextButton(
           onPressed: controller.refresh,
-          child: const Text('Reload your assignment'),
+          child: Text(context.l10n.workdayEntryReload),
         );
       }
       return Material(
@@ -588,7 +638,10 @@ class WorkdayEntry extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'DAY ${current.ordinal} · ${current.speaker.toUpperCase()}',
+                        context.l10n.workdayEntryEyebrow(
+                          current.ordinal,
+                          current.speaker.toUpperCase(),
+                        ),
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: ProductColor.violet,
                         ),
@@ -601,8 +654,8 @@ class WorkdayEntry extends StatelessWidget {
                       const SizedBox(height: 5),
                       Text(
                         current.step == 0
-                            ? 'Your next assignment'
-                            : 'Continue your assignment',
+                            ? context.l10n.workdayEntryNext
+                            : context.l10n.workdayEntryContinue,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],

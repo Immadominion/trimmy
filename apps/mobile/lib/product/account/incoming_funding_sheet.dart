@@ -6,6 +6,7 @@ import '../../account/account_controller.dart';
 import '../../account/account_amounts.dart';
 import '../../account/incoming_funding_controller.dart';
 import '../../account/incoming_funding_models.dart';
+import '../../l10n/l10n.dart';
 import '../design/product_components.dart';
 import '../design/product_theme.dart';
 
@@ -27,6 +28,8 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
   IncomingFundingController? _funding;
   final _amount = TextEditingController(), _signature = TextEditingController();
   String _asset = 'USDC';
+
+  AppLocalizations get _l10n => context.l10n;
 
   @override
   void initState() {
@@ -84,7 +87,7 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
           ),
         ),
         IconButton(
-          tooltip: 'Copy $title address',
+          tooltip: _l10n.incomingCopyAddress(title),
           icon: const Icon(Icons.copy_rounded, size: 18),
           onPressed: () => Clipboard.setData(ClipboardData(text: address)),
         ),
@@ -132,10 +135,10 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
             Row(
               children: [
                 Expanded(
-                  child: Text('Transfer from wallet', style: type.titleLarge),
+                  child: Text(_l10n.incomingTitle, style: type.titleLarge),
                 ),
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: _l10n.incomingClose,
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -145,34 +148,34 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
             if (f == null || p == IncomingFundingPhase.invalidated)
               _status(
                 Icons.lock_outline_rounded,
-                'Account changed',
-                'Close this sheet and open Add money again.',
+                _l10n.incomingAccountChanged,
+                _l10n.incomingAccountChangedBody,
               )
             else if (p == IncomingFundingPhase.loading ||
                 p == IncomingFundingPhase.connecting)
               _status(
                 Icons.account_balance_wallet_outlined,
                 p == IncomingFundingPhase.loading
-                    ? 'Checking your wallet…'
-                    : 'Choose your wallet',
+                    ? _l10n.incomingCheckingWallet
+                    : _l10n.incomingChooseWallet,
                 p == IncomingFundingPhase.loading
                     ? ''
-                    : 'Return here after connecting.',
+                    : _l10n.incomingReturnHere,
               )
             else if (p == IncomingFundingPhase.disconnected && !widget.allowNew)
               _status(
                 Icons.info_outline_rounded,
-                'Transfer checked',
-                'New wallet transfers aren’t available right now.',
+                _l10n.incomingChecked,
+                _l10n.incomingUnavailable,
               )
             else if (p == IncomingFundingPhase.disconnected) ...[
               _status(
                 Icons.account_balance_wallet_outlined,
-                'Bring money to your desk',
-                'Transfer USDC or SOL from your Solana wallet.',
+                _l10n.incomingBringMoney,
+                _l10n.incomingBringMoneyBody,
               ),
               ProductButton(
-                label: 'Connect wallet',
+                label: _l10n.incomingConnect,
                 icon: Icons.account_balance_wallet_outlined,
                 onPressed: f.busy ? null : () => unawaited(f.connect()),
               ),
@@ -208,7 +211,7 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                   ),
                   style: type.headlineLarge,
                   decoration: InputDecoration(
-                    labelText: 'Amount',
+                    labelText: _l10n.incomingAmount,
                     suffixText: _asset,
                     filled: true,
                     fillColor: ProductColor.paperRaised,
@@ -227,23 +230,23 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Into your Trimmy account',
+                  _l10n.incomingIntoAccount,
                   textAlign: TextAlign.center,
                   style: type.bodyMedium,
                 ),
                 const SizedBox(height: 20),
               ],
-              _address('From', f.source!),
-              _address('Your Trimmy wallet', f.recipient),
+              _address(_l10n.incomingFrom, f.source!),
+              _address(_l10n.incomingYourWallet, f.recipient),
               if (reviewing) ...[
                 const SizedBox(height: 12),
                 _detail(
-                  'Network fee',
+                  _l10n.incomingNetworkFee,
                   '${formatRawUnits(f.review!.feeRaw, 9)} SOL',
                 ),
                 if (f.review!.createsAccount)
                   _detail(
-                    'Token account deposit',
+                    _l10n.incomingAccountDeposit,
                     '${formatRawUnits(f.review!.rentRaw, 9)} SOL',
                   ),
                 const SizedBox(height: 8),
@@ -251,16 +254,16 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
-                  'Solana network. Keep enough SOL in your source wallet for fees.',
+                  _l10n.incomingKeepSol,
                   style: type.bodySmall,
                 ),
               ),
               ProductButton(
                 label: reviewing
-                    ? 'Continue in wallet'
+                    ? _l10n.incomingContinue
                     : f.busy
-                    ? 'Preparing…'
-                    : 'Review transfer',
+                    ? _l10n.incomingPreparing
+                    : _l10n.incomingReview,
                 onPressed: reviewing
                     ? (f.canConfirm ? () => unawaited(f.confirm()) : null)
                     : (f.canEdit
@@ -270,46 +273,46 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                           : null),
               ),
               if (reviewing)
-                TextButton(onPressed: f.edit, child: const Text('Edit amount')),
+                TextButton(onPressed: f.edit, child: Text(_l10n.incomingEditAmount)),
             ] else if (p == IncomingFundingPhase.approving)
               _status(
                 Icons.open_in_new_rounded,
-                'Approve in your wallet',
-                'Check the amount and recipient before approving.',
+                _l10n.incomingApprove,
+                _l10n.incomingApproveBody,
               )
             else if (p == IncomingFundingPhase.pending) ...[
               _status(
                 Icons.hourglass_top_rounded,
-                'Confirming transfer',
-                'Your balance updates automatically after confirmation.',
+                _l10n.incomingConfirming,
+                _l10n.incomingConfirmingBody,
               ),
               const LinearProgressIndicator(minHeight: 3),
             ] else if (p == IncomingFundingPhase.uncertain) ...[
               _status(
                 Icons.info_outline_rounded,
-                'Check your wallet',
+                _l10n.incomingCheckWallet,
                 f.error == 'PENDING_OTHER_ACCOUNT'
-                    ? 'A transfer from another Trimmy account is still unresolved. Return to that account to check it.'
-                    : 'This transfer may have been sent. Check your wallet before trying again.',
+                    ? _l10n.incomingOtherAccount
+                    : _l10n.incomingMaybeSent,
               ),
               if (f.canAcknowledge) ...[
                 TextField(
                   controller: _signature,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Transaction ID (if available)',
+                  decoration: InputDecoration(
+                    labelText: _l10n.incomingTransactionId,
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextButton(
                   onPressed: () =>
                       unawaited(f.reconcileSignature(_signature.text.trim())),
-                  child: const Text('Check transaction'),
+                  child: Text(_l10n.incomingCheckTransaction),
                 ),
                 const SizedBox(height: 12),
                 ProductButton(
-                  label: 'I checked my wallet',
+                  label: _l10n.incomingIChecked,
                   secondary: true,
                   onPressed: () => unawaited(f.acknowledgeUnknown()),
                 ),
@@ -317,20 +320,20 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
             ] else if (p == IncomingFundingPhase.confirmed) ...[
               _status(
                 Icons.check_circle_outline_rounded,
-                'Money added',
-                'Your transfer is confirmed on Solana.',
+                _l10n.incomingAdded,
+                _l10n.incomingAddedBody,
               ),
               ProductButton(
-                label: 'Done',
+                label: _l10n.incomingDone,
                 onPressed: () => Navigator.pop(context),
               ),
             ] else if (p == IncomingFundingPhase.failed) ...[
               _status(
                 Icons.info_outline_rounded,
-                'Transfer didn’t complete',
-                'Your wallet may have paid a network fee. Check it before trying again.',
+                _l10n.incomingFailed,
+                _l10n.incomingFailedBody,
               ),
-              ProductButton(label: 'Start a new transfer', onPressed: f.edit),
+              ProductButton(label: _l10n.incomingStartNew, onPressed: f.edit),
             ],
             if (p == IncomingFundingPhase.uncertain &&
                 f != null &&
@@ -339,12 +342,12 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
                   f.error == 'INVALID_SIGNATURE' || f.error == 'INVALID_REVIEW'
-                      ? 'That transaction doesn’t match this transfer. Check the ID in your wallet.'
+                      ? _l10n.incomingWrongTransaction
                       : f.checkingCandidate
-                      ? 'Checking this transaction automatically. You can correct the ID above.'
+                      ? _l10n.incomingCheckingId
                       : f.error == 'TRANSFER_UNAVAILABLE' ||
                             f.error == 'UNAVAILABLE'
-                      ? 'Connection interrupted. Your transfer has not been resent.'
+                      ? _l10n.incomingInterrupted
                       : '',
                   textAlign: TextAlign.center,
                   style: type.bodySmall,
@@ -358,7 +361,7 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
                     mode: LaunchMode.externalApplication,
                   ),
                 ),
-                child: const Text('View transaction'),
+                child: Text(_l10n.incomingViewTransaction),
               ),
             if (f?.error != null &&
                 {
@@ -391,20 +394,20 @@ class _IncomingFundingSheetState extends State<IncomingFundingSheet>
   );
   String _error(String code) => switch (code) {
     'INVALID_AMOUNT' =>
-      'Enter a valid amount. USDC supports 6 decimals; SOL supports 9.',
-    'REVIEW_EXPIRED' => 'That review expired. Review your transfer again.',
+      _l10n.incomingErrorAmount,
+    'REVIEW_EXPIRED' => _l10n.incomingErrorExpired,
     'SOURCE_IS_DESTINATION' =>
-      'Choose a different wallet to fund your Trimmy account.',
+      _l10n.incomingErrorSameWallet,
     'MOBILE_WALLET_NO_WALLET' =>
-      'Install a compatible Solana wallet, then connect.',
+      _l10n.incomingErrorNoWallet,
     'MOBILE_WALLET_CANCELLED' =>
-      'Cancelled. You can review a new transfer when ready.',
+      _l10n.incomingErrorCancelled,
     'INSUFFICIENT_FUNDS' || 'INSUFFICIENT_BALANCE' =>
-      'Your source wallet needs enough funds and SOL for fees.',
+      _l10n.incomingErrorFunds,
     'ACCOUNT_CHANGED' =>
-      'Your account changed. Close this sheet and open Add money again.',
+      _l10n.incomingErrorAccount,
     'INVALID_REVIEW' || 'REVIEW_MISMATCH' =>
-      'We couldn’t verify this transfer. Please try a new review.',
-    _ => 'Couldn’t prepare this transfer. Please try again.',
+      _l10n.incomingErrorReview,
+    _ => _l10n.incomingErrorOther,
   };
 }

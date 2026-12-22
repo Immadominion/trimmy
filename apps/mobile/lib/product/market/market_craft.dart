@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../design/paper_format.dart';
 import '../design/product_theme.dart';
 
@@ -25,15 +26,24 @@ abstract final class MarketPalette {
 RoundedSuperellipseBorder marketSquircle([double radius = 24]) =>
     RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(radius));
 
-String signedPercent(double value) {
-  if (value == 0) return '0.00%';
-  if (value.abs() < .01) return '${value < 0 ? '-' : '+'}<0.01%';
-  return '${value > 0 ? '+' : ''}${value.toStringAsFixed(2)}%';
+/// A day's change such as "+1.25%" or "-<0.01%", in [formats]' language
+/// (English when omitted).
+String signedPercent(double value, [AppFormats? formats]) {
+  final f = formats ?? AppFormats.english;
+  if (value == 0) return f.percent('0.00');
+  if (value.abs() < .01) return f.percent('${value < 0 ? '-' : '+'}<0.01');
+  return f.percent('${value > 0 ? '+' : ''}${value.toStringAsFixed(2)}');
 }
 
-String shortPrice(double? value) {
-  if (value == null || !value.isFinite) return 'Price unavailable';
-  return '\$${value.toStringAsFixed(value >= 100 ? 2 : 3)}';
+/// A share price: two places from $100, three below ("$9.125"), ungrouped
+/// as the English app has always shown it, in [formats]' language (English
+/// when omitted).
+String shortPrice(double? value, [AppFormats? formats]) {
+  final f = formats ?? AppFormats.english;
+  if (value == null || !value.isFinite) {
+    return f.messages.marketPriceUnavailable;
+  }
+  return f.usd(value.toStringAsFixed(value >= 100 ? 2 : 3));
 }
 
 class MarketPrimaryButton extends StatelessWidget {
@@ -57,7 +67,7 @@ class MarketPrimaryButton extends StatelessWidget {
     container: true,
     button: true,
     enabled: onPressed != null && !busy,
-    label: busy ? '$label in progress' : label,
+    label: busy ? context.l10n.commonInProgress(label) : label,
     onTap: onPressed != null && !busy ? onPressed : null,
     child: ExcludeSemantics(
       child: SizedBox(
@@ -94,7 +104,7 @@ class PaperMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'paper',
+    label: context.l10n.marketPaperMarkLabel,
     image: true,
     child: ExcludeSemantics(
       child: SizedBox.square(
@@ -119,12 +129,12 @@ class PaperAmount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final display = formatPaperForDisplay(amount);
+    final display = context.formats.number(formatPaperForDisplay(amount));
     final effective = style ?? Theme.of(context).textTheme.titleLarge;
     final markSize = math.max(20, (effective?.fontSize ?? 20) * .92).toDouble();
     return Semantics(
       container: true,
-      label: '$display paper',
+      label: context.l10n.marketPaperAmountLabel(display),
       child: ExcludeSemantics(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -148,10 +158,11 @@ class DirectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final change = value;
     if (change == null || !change.isFinite) {
       return Text(
-        'Change unavailable',
+        l10n.marketChangeUnavailable,
         style: textStyle?.copyWith(color: MarketPalette.muted),
       );
     }
@@ -161,14 +172,16 @@ class DirectionLabel extends StatelessWidget {
         ? Icons.arrow_downward_rounded
         : Icons.remove_rounded;
     final color = change < 0 ? MarketPalette.loss : MarketPalette.pine;
-    final label = signedPercent(change);
+    final label = signedPercent(change, context.formats);
     return Semantics(
-      label:
-          '${change < 0
-              ? 'Down'
-              : change > 0
-              ? 'Up'
-              : 'Unchanged'} $label',
+      label: l10n.marketChangeSpoken(
+        change < 0
+            ? 'down'
+            : change > 0
+            ? 'up'
+            : 'unchanged',
+        label,
+      ),
       child: ExcludeSemantics(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -228,7 +241,7 @@ class CompanyLogo extends StatelessWidget {
             errorBuilder: (_, _, _) => initial,
           );
     return Semantics(
-      label: '$name logo',
+      label: context.l10n.marketCompanyLogoLabel(name),
       image: true,
       child: Container(
         width: size,
@@ -430,14 +443,6 @@ class _MiniTrendPainter extends CustomPainter {
 }
 
 String cashtag(String symbol) => symbol.startsWith(r'$') ? symbol : '\$$symbol';
-String compactDollars(double value) {
-  for (final unit in const [(1e12, 'T'), (1e9, 'B'), (1e6, 'M'), (1e3, 'K')]) {
-    if (value.abs() >= unit.$1) {
-      return '\$${(value / unit.$1).toStringAsFixed(2)}${unit.$2}';
-    }
-  }
-  return '\$${value.toStringAsFixed(2)}';
-}
 
 /// Icons8 Plumpy artwork with a short native response when selected.
 class MarketActionIcon extends StatelessWidget {

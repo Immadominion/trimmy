@@ -31,7 +31,7 @@ test('comment privacy saves through the server and shows only what it confirmed'
     const dialog = () => h.dom.window.document.querySelector('[role="dialog"]');
     assert.ok(dialog()); assert.match(dialog()!.textContent ?? '', /Now: Nobody\./);
     await h.pick('Everyone');
-    assert.match(h.text(), /Your comments and your handle will show on that stock's page for anyone in Trimmy\. Money never shows\./);
+    assert.match(h.text(), /Your comments and your handle will show on that stock’s page for anyone in Trimmy\. Money never shows\./);
     await h.click('Save');
     const put = h.api.calls.find(call => call.path === '/v1/career/reason-privacy' && call.method === 'PUT');
     assert.equal(put?.body?.['visibility'], 'everyone'); assert.equal(put?.body?.['baseRevision'], 1); assert.equal(put?.body?.['schemaVersion'], 1);
@@ -74,6 +74,9 @@ test('paper reset needs the exact typed phrase and reports the fresh balance', a
     assert.equal(h.button('Reset paper desk')?.disabled, true);
     await type(h, 'Confirmation phrase. Type reset my paper desk.', 'reset my desk');
     assert.equal(h.button('Reset paper desk')?.disabled, true);
+    // Phones capitalize the first word and keyboards add a space; neither should block the reset.
+    await type(h, 'Confirmation phrase. Type reset my paper desk.', 'Reset my paper desk ');
+    assert.equal(h.button('Reset paper desk')?.disabled, false);
     await type(h, 'Confirmation phrase. Type reset my paper desk.', 'reset my paper desk');
     await h.click('Reset paper desk');
     const reset = h.api.calls.find(call => call.path === '/v1/account/paper/reset');
@@ -148,5 +151,27 @@ test('reminders open from Settings and closing them changes nothing', async () =
     assert.match(h.text(), /Not set on this browser\./, 'Escape closes without turning reminders off');
     await h.click('Change reminders'); await h.pick('A few times a week'); await h.click('Continue'); await h.click('Continue');
     assert.match(h.text(), /Mon, Wed and Fri, around 7 PM\. Saved on this browser\./);
+  } finally {await h.close();}
+});
+
+test('an open dialog keeps Tab inside it, holds the page still and gives focus back when it closes', async () => {
+  const h = await harness({checkpoint: 'app', savedGuest: true, storage: chosenGuest()});
+  try {
+    await openSettings(h);
+    const opener = h.button('Change who can see my comments')!;
+    opener.focus(); await h.click('Change who can see my comments');
+    const dialog = h.dom.window.document.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.ok(dialog);
+    assert.ok(h.dom.window.document.documentElement.classList.contains('modal-open'), 'the page behind is held still');
+    const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])')];
+    const tab = (shiftKey = false) => h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', {key: 'Tab', shiftKey, bubbles: true, cancelable: true}));
+    focusable.at(-1)!.focus(); tab();
+    assert.equal(h.dom.window.document.activeElement, focusable[0], 'Tab from the last control wraps to the first');
+    tab(true);
+    assert.equal(h.dom.window.document.activeElement, focusable.at(-1), 'Shift+Tab from the first wraps to the last');
+    await h.escape();
+    assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null);
+    assert.equal(h.dom.window.document.documentElement.classList.contains('modal-open'), false);
+    assert.equal(h.dom.window.document.activeElement, opener, 'focus is back on what opened it');
   } finally {await h.close();}
 });

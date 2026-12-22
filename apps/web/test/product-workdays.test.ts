@@ -24,8 +24,8 @@ function journey(step = 0, draft = '', revision = step): WorkdayJourney {
         answers: {...(activeStep > 0 ? {'0': {ids: [...evidenceIds].sort()}} : {}), ...(activeStep > 1 ? {'1': {value: '200'}} : {}),
           ...(activeStep > 2 ? {'2': {ids: [...fileIds].sort()}} : {})}, draft: index === 0 ? draft : '',
         completedAt: activeStep === 3 ? AT : null, artifact: activeStep === 3 ? `Sales rose. Profit fell.\n\n${draft}` : null,
-        feedback: activeStep === 3 ? feedback : null, contextNote: null};
-    })};
+        feedback: activeStep === 3 ? feedback : null, contextNote: null, misses: 0, decisionNote: null, trims: activeStep === 3 ? 20 : null};
+    }), total: null, schedule: null, upcoming: null};
 }
 function json(value: unknown, status = 200) {return new Response(JSON.stringify(value), {status, headers: {'content-type': 'application/json'}});}
 class Store implements PracticeStorage {
@@ -182,4 +182,52 @@ test('quota or lost receipt persistence prevents reporting success while keeping
   h.storage.fail = true; await rejects(session.saveWorkdayStep(first(journey()), evidence), 'PRACTICE_STORAGE_UNAVAILABLE'); assert.equal(h.calls.length, 0);
   h.storage.fail = false; await rejects(session.saveWorkdayStep(first(journey()), evidence), 'PRACTICE_STORAGE_UNAVAILABLE');
   h.storage.fail = false; assert.equal(h.make().pendingWorkdayMutation?.kind, 'step');
+});
+
+test('workdays are read in the page language, and an API from before workday languages is asked again in English', async () => {
+  const {setLocale} = await import('../src/i18n/runtime.js');
+  const workdayPaths = (calls: readonly Call[]) => calls.map(call => call.path).filter(path => path.startsWith('/v1/career/workdays'));
+  try {
+    await setLocale('fr');
+    let h = setup(() => json({journey: journey()}));
+    await h.make().readWorkdays();
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays?lang=fr']);
+
+    // The API before workday languages refuses the parameter while checking the request, before reading anything.
+    h = setup(call => call.path.includes('?') ? json({error: {code: 'INVALID_REQUEST', message: 'Request parameters are invalid.', requestId: GUEST}}, 400) : json({journey: journey()}));
+    const session = h.make();
+    assert.equal(first(await session.readWorkdays()).step, 0);
+    await session.readWorkdays();
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays?lang=fr', '/v1/career/workdays', '/v1/career/workdays'], 'asked once, then English for this client');
+
+    // In a browser, that API's preflight refuses the query: a network failure. A read tries again without it.
+    h = setup(call => {if (call.path.includes('?')) throw new TypeError('Failed to fetch'); return json({journey: journey()});});
+    assert.equal(first(await h.make().readWorkdays()).step, 0);
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays?lang=fr', '/v1/career/workdays']);
+
+    // Any other failure is the answer; nothing is sent twice.
+    h = setup(() => json({code: 'WORK_UNAVAILABLE'}, 503));
+    await rejects(h.make().readWorkdays(), 'WORK_UNAVAILABLE');
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays?lang=fr']);
+
+    await setLocale('pt-BR');
+    h = setup(() => json({journey: journey()}));
+    await h.make().readWorkdays();
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays?lang=pt']);
+
+    await setLocale('en');
+    h = setup(() => json({journey: journey()}));
+    await h.make().readWorkdays();
+    assert.deepEqual(workdayPaths(h.calls), ['/v1/career/workdays'], 'English sends no language, as installed apps do');
+  } finally {await setLocale('en');}
+});
+
+test('the desk story is read in the page language, like workdays', async () => {
+  const {setLocale} = await import('../src/i18n/runtime.js');
+  try {
+    await setLocale('es-419');
+    const h = setup(() => json({code: 'NOT_IN_THIS_TEST'}, 503));
+    await h.make().readDailyDesk().catch(() => undefined);
+    assert.ok(h.calls.some(call => call.path === '/v1/career/daily-desk?lang=es'), JSON.stringify(h.calls.map(call => call.path)));
+  } finally {await setLocale('en');}
 });

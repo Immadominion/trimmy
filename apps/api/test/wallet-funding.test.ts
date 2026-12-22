@@ -1,3 +1,4 @@
+import {MemoryTransferStore} from './transfer-store-fixture.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
@@ -45,7 +46,7 @@ function fixture() {
     return Response.json({jsonrpc: '2.0', id, result});
   }) as unknown as typeof globalThis.fetch;
   const key = Buffer.alloc(32, 7);
-  const service = new WalletTransfers({rpcUrl: 'https://rpc.example', fetch, now: () => clock, key});
+  const service = new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', fetch, now: () => clock, key});
   const input = {userId: 'u1', wallet: recipient.wallet, from: source.wallet, asset: 'SOL' as const, amountRaw: '1000000'};
   return {source, recipient, accounts, calls, service, input, fetch, key,
     setClock: (value: number) => {clock = value;}, setHeight: (value: number) => {height = value;}, setAmount: (value: number) => {amount = value;},
@@ -111,7 +112,7 @@ describe('incoming mobile-wallet funding', () => {
     }
     f.setTransaction({slot: 123, meta: {err: null}, transaction: [tx.wire, 'base64']});
     // A supplied stable private key permits a restart during reconciliation.
-    const restarted = new WalletTransfers({rpcUrl: 'https://rpc.example', fetch: f.fetch, now: () => epoch + 5 * 60_000, key: f.key});
+    const restarted = new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', fetch: f.fetch, now: () => epoch + 5 * 60_000, key: f.key});
     assert.deepEqual(await restarted.fundingStatus(request), {status: 'confirmed', slot: 123});
     f.setClock(epoch + 48 * 60 * 60_000);
     assert.deepEqual(await f.service.fundingStatus(request), {status: 'confirmed', slot: 123});
@@ -183,10 +184,23 @@ describe('funding HTTP boundaries', () => {
     finally { await missing.close(); }
   });
 
+  it('keeps incoming funding apart from stored sends: never saved, never locked by one, never executable', async () => {
+    const f = fixture(), store = new MemoryTransferStore();
+    const service = new WalletTransfers({store, rpcUrl: 'https://rpc.example', fetch: f.fetch, now: () => epoch, key: f.key});
+    const preview = await service.previewFunding(f.input);
+    assert.equal(preview.id, undefined);
+    assert.equal(await store.read('u1'), null);
+    const tx = signed(preview.unsignedTransaction, f.source);
+    await assert.rejects(service.execute({userId: 'u1', wallet: f.source.wallet, reviewToken: preview.reviewToken, signedTransaction: tx.wire}), {code: 'INVALID_REVIEW'});
+    // A send still pending on chain must not stop someone adding money.
+    store.read = async () => assert.fail('incoming funding must not read stored sends');
+    assert.ok((await service.previewFunding(f.input)).reviewToken);
+  });
+
   it('keeps incoming funding off without its rollout flag or a persistent receipt key', async () => {
     for (const fundingEnabled of [undefined, false, true]) {
       const f = fixture();
-      const service = new WalletTransfers({rpcUrl: 'https://rpc.example', fetch: f.fetch,
+      const service = new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', fetch: f.fetch,
         ...(fundingEnabled !== true ? {key: f.key} : {})});
       const app = buildApp({logger: false, walletTransfers: {service, executionEnabled: true,
         ...(fundingEnabled !== undefined ? {fundingEnabled} : {}),
@@ -267,6 +281,6 @@ describe('incoming funding runtime configuration', () => {
         error => error instanceof Error && error.message === 'TRIMMY_WALLET_REVIEW_KEY must encode exactly 32 bytes as hex.' && !error.message.includes(value));
     }
     assert.throws(() => readWalletFundingConfig({TRIMMY_MWA_FUNDING: 'true'}), /must be disabled or enabled/);
-    assert.throws(() => new WalletTransfers({rpcUrl: 'https://rpc.example', key: Buffer.alloc(31)}), /exactly 32 bytes/);
+    assert.throws(() => new WalletTransfers({store: new MemoryTransferStore(), rpcUrl: 'https://rpc.example', key: Buffer.alloc(31)}), /exactly 32 bytes/);
   });
 });

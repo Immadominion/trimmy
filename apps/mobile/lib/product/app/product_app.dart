@@ -7,6 +7,8 @@ import '../money/real_holdings.dart';
 import '../money/live_trade_history.dart';
 import '../onboarding/first_stock_followup.dart';
 import '../notifications/notification_permission.dart';
+import '../daily_desk/daily_desk.dart';
+import '../daily_desk/daily_desk_widgets.dart';
 import '../workdays/workdays.dart';
 import '../workdays/workday_screen.dart';
 import '../workdays/career_world.dart';
@@ -27,6 +29,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../account/account_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../account/account_data_models.dart' show WalletStockBalance;
 import '../../account/config.dart';
 import '../../account/guest_session.dart';
@@ -44,6 +47,7 @@ import '../design/product_state_page.dart';
 import '../design/product_components.dart';
 import '../design/product_theme.dart';
 import '../design/product_feedback_scope.dart';
+import '../design/keyboard_dismissal.dart';
 import '../desk/desk_models.dart';
 import '../desk/desk_portfolio_projection.dart';
 import '../desk/desk_screen.dart';
@@ -62,6 +66,8 @@ import 'launch_moments.dart';
 import 'product_market_session.dart';
 import 'product_session.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../analytics/product_events.dart' as events;
+import '../analytics/usage_scope.dart';
 
 class TrimmyProductApp extends StatefulWidget {
   const TrimmyProductApp({
@@ -71,12 +77,17 @@ class TrimmyProductApp extends StatefulWidget {
     required this.accountConfigurationFailed,
     this.stockFactsRepository,
     this.showStartupSplash = false,
+    this.usage,
   });
 
   final SharedPreferences preferences;
   final AccountController? account;
   final bool accountConfigurationFailed;
   final bool showStartupSplash;
+
+  /// Usage events (see analytics/usage_scope.dart). The production entry
+  /// passes one; none records nothing.
+  final events.ProductEvents? usage;
 
   /// Test/native injection only. Production constructs the credential-free
   /// HTTP reader from the configured public stock API origin.
@@ -96,39 +107,77 @@ class _TrimmyProductAppState extends State<TrimmyProductApp> {
     widget.preferences,
   );
 
+  /// The language chosen in Settings. Follows the phone until someone picks.
+  late final _language = AppLocaleController(widget.preferences);
+
+  late bool _real = _moneyMode.real;
+
+  @override
+  void initState() {
+    super.initState();
+    _moneyMode.addListener(_modeChanged);
+    Usage(
+      widget.usage,
+    ).track(events.ProductEvent.appOpen(events.AppOpenSource.launch));
+  }
+
+  void _modeChanged() {
+    final real = _moneyMode.real;
+    if (real == _real) return;
+    _real = real;
+    Usage(widget.usage).track(events.ProductEvent.modeSwitch(real: real));
+  }
+
   @override
   void dispose() {
+    _moneyMode.removeListener(_modeChanged);
     _moneyMode.dispose();
     _session.dispose();
+    _language.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => MoneyModeScope(
-    controller: _moneyMode,
-    child: MaterialApp(
-      title: 'Trimmy',
-      debugShowCheckedModeBanner: false,
-      theme: productTheme(),
-      builder: (context, child) => ProductFeedbackScope(child: child!),
-      home: Stack(
-        fit: StackFit.expand,
-        children: [
-          ProductExperience(
-            preferences: widget.preferences,
-            session: _session,
-            account: widget.account,
-            accountConfigurationFailed: widget.accountConfigurationFailed,
-            stockFactsRepository: widget.stockFactsRepository,
-            holdStartupPresentation:
-                widget.showStartupSplash && !_startupFinished,
-          ),
-          if (widget.showStartupSplash && !_startupFinished)
-            ReviewColdLaunchPage(
-              onContinue: () => setState(() => _startupFinished = true),
-            ),
-        ],
+  Widget build(BuildContext context) => AppLocaleScope(
+    controller: _language,
+    child: MoneyModeScope(
+      controller: _moneyMode,
+      child: ListenableBuilder(
+        listenable: _language,
+        builder: (context, _) =>
+            UsageScope(recorder: widget.usage, child: _app()),
       ),
+    ),
+  );
+
+  Widget _app() => MaterialApp(
+    title: 'Trimmy',
+    debugShowCheckedModeBanner: false,
+    theme: productTheme(),
+    // Null follows the phone; a choice in Settings rebuilds the app at once.
+    locale: _language.locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    localeListResolutionCallback: resolveAppLocale,
+    builder: (context, child) =>
+        ProductFeedbackScope(child: KeyboardDismissal(child: child!)),
+    home: Stack(
+      fit: StackFit.expand,
+      children: [
+        ProductExperience(
+          preferences: widget.preferences,
+          session: _session,
+          account: widget.account,
+          accountConfigurationFailed: widget.accountConfigurationFailed,
+          stockFactsRepository: widget.stockFactsRepository,
+          holdStartupPresentation:
+              widget.showStartupSplash && !_startupFinished,
+        ),
+        if (widget.showStartupSplash && !_startupFinished)
+          ReviewColdLaunchPage(
+            onContinue: () => setState(() => _startupFinished = true),
+          ),
+      ],
     ),
   );
 }
@@ -159,6 +208,11 @@ class _ProductExperienceState extends State<ProductExperience>
     with WidgetsBindingObserver {
   CommunityRepository? _community;
   WorkdayController? _dailyDesk;
+
+  /// The short desk story offered on days with no workday (weekends and
+  /// market holidays). Created only on those days.
+  DailyDeskController? _deskStory;
+  bool _deskStoryOpening = false;
   int _communityEpoch = 0;
   static const guestChoiceKey = 'trimmy.entry.guest-chosen.v1';
   late bool _guestAccessApproved =
@@ -312,6 +366,8 @@ class _ProductExperienceState extends State<ProductExperience>
   final Set<String> _reasonedOrderIds = <String>{};
   bool _portfolioLoading = false;
   bool _paperOpening = false;
+  bool _settingsOpen = false;
+  bool _assetOpening = false;
   bool _portfolioRefreshQueued = false;
   bool _paperResetApplying = false;
   int _portfolioGeneration = 0;
@@ -332,12 +388,49 @@ class _ProductExperienceState extends State<ProductExperience>
 
   Future<void> _consumeReminderCareer() async {
     if (await ProductNotificationPermission.consumeOpenCareer() && mounted) {
+      UsageScope.of(
+        context,
+      ).track(events.ProductEvent.appOpen(events.AppOpenSource.reminder));
       _onReminderCareer();
     }
   }
 
   void _syncReminder() {
-    unawaited(ReminderPreferences.sync(widget.preferences, _paperPrincipalKey));
+    final principal = _paperPrincipalKey, account = widget.account;
+    if (principal != null && account?.reminderPreferenceSync != null) {
+      unawaited(
+        account!.syncReminderPreferences().catchError((Object _) {}).then((_) {
+          if (mounted &&
+              _paperPrincipalKey == principal &&
+              identical(widget.account, account)) {
+            _applyReminder();
+          }
+        }),
+      );
+    }
+    _applyReminder();
+  }
+
+  void _applyReminder() {
+    // Restoration and temporary connection loss are not a sign-out.
+    if (_paperPrincipalKey == null) return;
+    final preference = ReminderPreferences.read(
+      widget.preferences,
+      _paperPrincipalKey!,
+    );
+    // Do not replace a known future assignment with a guessed reminder while loading.
+    if (_dailyDesk?.journey == null &&
+        preference != null &&
+        preference != ReminderPreference.off) {
+      return;
+    }
+    unawaited(
+      ReminderPreferences.sync(
+        widget.preferences,
+        _paperPrincipalKey,
+        journey: _dailyDesk?.journey,
+      ),
+    );
   }
 
   bool get _realMoney => MoneyModeScope.isReal(context);
@@ -407,6 +500,7 @@ class _ProductExperienceState extends State<ProductExperience>
       _tradePush = TradePushController(
         preferences: widget.preferences,
         origin: pushOrigin,
+        language: () => _workdayLanguage ?? 'en',
         identityReady: () => !const {
           AccountPhase.initializing,
           AccountPhase.connecting,
@@ -449,7 +543,10 @@ class _ProductExperienceState extends State<ProductExperience>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final usage = UsageScope.of(context).recorder;
+    if (state == AppLifecycleState.paused) unawaited(usage?.flush());
     if (state != AppLifecycleState.resumed) return;
+    unawaited(usage?.resumed());
     _syncReminder();
     unawaited(_tradePush?.refresh());
     unawaited(_consumeReminderCareer());
@@ -538,6 +635,34 @@ class _ProductExperienceState extends State<ProductExperience>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    UsageLocale.tag = Localizations.localeOf(context).toLanguageTag();
+    _usageSharing.value ??= UsageScope.of(context).recorder?.enabled;
+    // Reminders are planned ahead in the app's language. A language change
+    // rewrites the one already scheduled.
+    if (ProductNotificationPermission.useLanguage(context.l10n)) {
+      _applyReminder();
+    }
+    // Workday text comes in the app's language: a change reads it again.
+    final workdayLanguage = _workdayLanguageFor(
+      Localizations.maybeLocaleOf(context),
+    );
+    final desk = _dailyDesk, story = _deskStory;
+    if (_workdayLanguageSeen &&
+        workdayLanguage != _workdayLanguage &&
+        desk != null) {
+      scheduleMicrotask(desk.refresh);
+    }
+    if (_workdayLanguageSeen &&
+        workdayLanguage != _workdayLanguage &&
+        story != null) {
+      scheduleMicrotask(story.refresh);
+    }
+    // Trade alerts are written by the server in the language last registered.
+    if (_workdayLanguageSeen && workdayLanguage != _workdayLanguage) {
+      scheduleMicrotask(() => unawaited(_tradePush?.refresh()));
+    }
+    _workdayLanguage = workdayLanguage;
+    _workdayLanguageSeen = true;
     if (_market == null) {
       final controller = StockResearchScope.of(
         context,
@@ -643,6 +768,8 @@ class _ProductExperienceState extends State<ProductExperience>
     _httpProductProfile?.close();
     _dailyDesk?.dispose();
     _dailyDesk = null;
+    _deskStory?.dispose();
+    _deskStory = null;
     _community?.close();
     _community = null;
     _httpReasonSharing?.close();
@@ -665,8 +792,16 @@ class _ProductExperienceState extends State<ProductExperience>
     _reasonedOrderIds.clear();
     _portfolioFailure = null;
     _guestDeskRecovery = null;
+    if (account == null ||
+        accountControllerChanged ||
+        (phase == AccountPhase.guest &&
+            _paperAccountPhase == AccountPhase.active) ||
+        (phase == AccountPhase.active &&
+            _paperPrincipalHint != null &&
+            _paperPrincipalHint != principalHint)) {
+      unawaited(ProductNotificationPermission.setReminder('off'));
+    }
     _paperPrincipalKey = null;
-    _syncReminder();
     _accountEntryFailed = false;
     _accountEntryRunning = false;
     _forgetPendingPromotion();
@@ -808,6 +943,14 @@ class _ProductExperienceState extends State<ProductExperience>
         _portfolioBinding = binding;
         _paperPrincipalKey = principalKey;
         _syncReminder();
+        // Ties this install to the desk it now uses, so retention counts
+        // people rather than launches.
+        unawaited(
+          UsageScope.of(context).recorder?.link(
+            principalKey,
+            using: () async => (await account.paperAuthorization()).headerValue,
+          ),
+        );
         _httpOrders = orders;
         _httpPortfolio = portfolio;
         _httpPaperReset = paperResetRepository;
@@ -1133,48 +1276,34 @@ class _ProductExperienceState extends State<ProductExperience>
       !_paperResetApplying &&
       _portfolioFailure == null;
 
-  String get _paperDeskMessage {
+  String _paperDeskMessage(AppLocalizations l10n) {
     if (_portfolioLoading || _paperAccountPhase == AccountPhase.initializing) {
-      return 'Opening your paper desk.';
+      return l10n.appPaperDeskOpening;
     }
     return switch (_portfolioFailure) {
-      PaperOrderFailure.offline =>
-        'Your paper desk is offline. Check your connection and try again.',
-      PaperOrderFailure.timeout =>
-        'Your paper desk took too long to open. Try again.',
-      PaperOrderFailure.accountRequired =>
-        'Your paper desk needs a fresh session. Try again.',
-      _ => 'Your paper desk is unavailable. Try again.',
+      PaperOrderFailure.offline => l10n.appPaperDeskOffline,
+      PaperOrderFailure.timeout => l10n.appPaperDeskTimeout,
+      PaperOrderFailure.accountRequired => l10n.appPaperDeskSession,
+      _ => l10n.appPaperDeskUnavailable,
     };
   }
 
-  String? get _careerStatusMessage {
-    if (_career.stale) {
-      return 'Showing your last confirmed career record. Refresh to update it.';
-    }
-    return _career.failure == null ? null : _career.message;
+  String? _careerStatusMessage(AppLocalizations l10n) {
+    if (_career.stale) return l10n.appCareerStale;
+    return _career.failure == null ? null : _career.message(l10n);
   }
 
-  String? get _missionsStatusMessage {
-    if (_careerMissionMismatch) {
-      return 'Your career changed while missions were loading. Refresh to match them.';
-    }
-    if (_missions.stale) {
-      return 'Showing your last confirmed missions. Refresh to update them.';
-    }
+  String? _missionsStatusMessage(AppLocalizations l10n) {
+    if (_careerMissionMismatch) return l10n.appMissionsMismatch;
+    if (_missions.stale) return l10n.appMissionsStale;
     return switch (_missions.failure) {
-      CareerFailure.offline =>
-        'Your missions are offline. Check your connection and try again.',
-      CareerFailure.timeout =>
-        'Your missions took too long to open. Try again.',
-      CareerFailure.accountRequired =>
-        'Your missions need a fresh session. Try again.',
-      CareerFailure.rateLimited =>
-        'Your missions are refreshing too quickly. Try again shortly.',
-      CareerFailure.profileRequired =>
-        'Finish setting up your Trimmy profile, then try again.',
+      CareerFailure.offline => l10n.appMissionsOffline,
+      CareerFailure.timeout => l10n.appMissionsTimeout,
+      CareerFailure.accountRequired => l10n.appMissionsSession,
+      CareerFailure.rateLimited => l10n.appMissionsRateLimited,
+      CareerFailure.profileRequired => l10n.appMissionsProfileRequired,
       null => null,
-      _ => 'Your missions are unavailable. Try again.',
+      _ => l10n.appMissionsUnavailable,
     };
   }
 
@@ -1337,6 +1466,8 @@ class _ProductExperienceState extends State<ProductExperience>
     _httpProductProfile?.close();
     _dailyDesk?.dispose();
     _dailyDesk = null;
+    _deskStory?.dispose();
+    _deskStory = null;
     _community?.close();
     _community = null;
     _httpReasonSharing?.close();
@@ -1354,7 +1485,7 @@ class _ProductExperienceState extends State<ProductExperience>
     _latestCompany = null;
     _reasonedOrderIds.clear();
     _paperPrincipalKey = null;
-    _syncReminder();
+    unawaited(ProductNotificationPermission.setReminder('off'));
     _accountEntryFailed = false;
     _accountEntryRunning = false;
     _forgetPendingPromotion();
@@ -1371,6 +1502,7 @@ class _ProductExperienceState extends State<ProductExperience>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _usageSharing.dispose();
     widget.account?.removeListener(_realPortfolioChanged);
     ProductNotificationPermission.setOnOpenCareer(null);
     _tradePush?.dispose();
@@ -1397,6 +1529,8 @@ class _ProductExperienceState extends State<ProductExperience>
     _httpProductProfile?.close();
     _dailyDesk?.dispose();
     _dailyDesk = null;
+    _deskStory?.dispose();
+    _deskStory = null;
     _community?.close();
     _community = null;
     _httpReasonSharing?.close();
@@ -1461,9 +1595,9 @@ class _ProductExperienceState extends State<ProductExperience>
           return _ProductProfileUnavailable(
             loading: loading,
             message: loading
-                ? 'Opening your Trimmy profile.'
-                : widget.session.loadIssue ??
-                      'Your Trimmy profile is unavailable. Try again.',
+                ? null
+                : widget.session.loadIssue?.message(context.l10n) ??
+                      context.l10n.appProfileUnavailable,
             onRetry: _retryProductProfile,
           );
         }
@@ -1489,8 +1623,8 @@ class _ProductExperienceState extends State<ProductExperience>
         return _ProductProfileUnavailable(
           loading: !_accountEntryFailed,
           message: _accountEntryFailed
-              ? 'Your account is connected. Try opening your desk again.'
-              : 'Opening your desk.',
+              ? context.l10n.appAccountEntryFailed
+              : null,
           onRetry: () async {
             setState(() => _accountEntryFailed = false);
           },
@@ -1504,6 +1638,7 @@ class _ProductExperienceState extends State<ProductExperience>
         });
       }
       final profile = widget.session.profile;
+      _recordLaunchStep(widget.session.launchStep);
       return switch (widget.session.launchStep) {
         ProductLaunchStep.onboarding => _introduction(),
         ProductLaunchStep.firstTrade => _firstTradePage(),
@@ -1515,8 +1650,35 @@ class _ProductExperienceState extends State<ProductExperience>
     },
   );
 
+  /// Each first-run step after the introduction, the first time this install
+  /// reaches it (the introduction records its own two).
+  /// "Share usage data" as Settings shows it; null until the scope is read.
+  final _usageSharing = ValueNotifier<bool?>(null);
+
+  ProductLaunchStep? _lastLaunchStep;
+  void _recordLaunchStep(ProductLaunchStep step) {
+    if (step == _lastLaunchStep) return;
+    _lastLaunchStep = step;
+    final usage = UsageScope.of(context);
+    final mapped = switch (step) {
+      ProductLaunchStep.onboarding => null,
+      ProductLaunchStep.firstTrade => events.OnboardingStep.firstTrade,
+      ProductLaunchStep.firstPosition => events.OnboardingStep.celebration,
+      ProductLaunchStep.dayOne => events.OnboardingStep.nextMove,
+      ProductLaunchStep.saveDesk => events.OnboardingStep.gate,
+      ProductLaunchStep.app => events.OnboardingStep.home,
+    };
+    if (mapped == null || usage.recorder == null) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => usage.once(events.ProductEvent.onboardingStep(mapped)),
+    );
+  }
+
   Future<void> _continueAsGuest() async {
     if (_acceptingGuest) return;
+    UsageScope.of(
+      context,
+    ).track(events.ProductEvent.gateChoice(events.GateChoice.guest));
     _acceptingGuest = true;
     try {
       if (!await widget.preferences.setBool(guestChoiceKey, true)) {
@@ -1529,7 +1691,7 @@ class _ProductExperienceState extends State<ProductExperience>
         });
       }
     } catch (_) {
-      if (mounted) _message('Couldn’t save your choice. Try again.');
+      if (mounted) _message(context.l10n.appGuestChoiceNotSaved);
     } finally {
       _acceptingGuest = false;
     }
@@ -1569,7 +1731,6 @@ class _ProductExperienceState extends State<ProductExperience>
     final shares = first?.displayQuantity ?? receipt?.filledShares;
     if (symbol == null || shares == null) {
       return _CareerUnavailable(
-        message: 'Opening your first stock.',
         loading: _career.loading,
         onRetry: _retryFirstPositionEvidence,
       );
@@ -1591,6 +1752,7 @@ class _ProductExperienceState extends State<ProductExperience>
           ? 1
           : 0,
       onCelebrationContinue: _startFirstStockFollowup,
+      syncPreferences: widget.account?.syncReminderPreferences,
       onFinish: (addMoney) async {
         await widget.session.finishIntroduction();
         if (mounted && addMoney) await _openFunding();
@@ -1601,6 +1763,19 @@ class _ProductExperienceState extends State<ProductExperience>
   Future<void> _retryFirstPositionEvidence() async {
     await Future.wait<void>([_career.refresh(), _retryPaperDesk()]);
   }
+
+  String? _workdayLanguage;
+  bool _workdayLanguageSeen = false;
+
+  /// The workday language the API serves for an app language; English
+  /// (and anything else) asks for none.
+  static String? _workdayLanguageFor(Locale? locale) =>
+      switch (locale?.languageCode) {
+        'es' => 'es',
+        'pt' => 'pt',
+        'fr' => 'fr',
+        _ => null,
+      };
 
   void _ensureDailyDesk() {
     final account = widget.account;
@@ -1613,17 +1788,83 @@ class _ProductExperienceState extends State<ProductExperience>
     final api = PracticeAccountConfig.fromEnvironment().apiUri;
     if (api == null) return;
     final controller = WorkdayController(
-      WorkdayRepository(api, account.paperAuthorization),
+      WorkdayRepository(
+        api,
+        account.paperAuthorization,
+        language: () => _workdayLanguage,
+      ),
     );
     _dailyDesk = controller;
+    controller.addListener(_syncReminder);
+    controller.addListener(_syncDeskStory);
     scheduleMicrotask(controller.refresh);
+  }
+
+  /// A day with no workday offers the short desk story instead; any other
+  /// day lets it go.
+  void _syncDeskStory() {
+    final closed = _dailyDesk?.journey?.scheduleState == 'closed';
+    if (!closed) {
+      final story = _deskStory;
+      if (story == null) return;
+      _deskStory = null;
+      story.dispose();
+      if (mounted) setState(() {});
+      return;
+    }
+    final account = widget.account;
+    final api = PracticeAccountConfig.fromEnvironment().apiUri;
+    if (_deskStory != null || account == null || api == null) return;
+    final story = DailyDeskController(
+      DailyDeskRepository(
+        api,
+        account.paperAuthorization,
+        language: () => _workdayLanguage,
+      ),
+    );
+    _deskStory = story;
+    scheduleMicrotask(story.refresh);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openDeskStory() async {
+    final story = _deskStory;
+    if (story?.shift == null || _deskStoryOpening) return;
+    _deskStoryOpening = true;
+    final generation = _portfolioGeneration;
+    try {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => DailyDeskScreen(
+            controller: story!,
+            onCompleted: () async {
+              if (!mounted || generation != _portfolioGeneration) return;
+              await _career.refresh();
+            },
+          ),
+        ),
+      );
+    } finally {
+      _deskStoryOpening = false;
+    }
   }
 
   Future<void> _openDailyDesk(String assignmentId) async {
     final controller = _dailyDesk;
-    if (controller?.journey?.find(assignmentId) == null) return;
+    final work = controller?.journey?.find(assignmentId);
+    if (work == null) return;
+    if (work.ordinal >= 1 && work.ordinal <= 500) {
+      UsageScope.of(context).track(
+        events.ProductEvent.workdayOpen(
+          ordinal: work.ordinal,
+          resumed: work.step > 0 || work.draft.isNotEmpty,
+        ),
+      );
+    }
     final generation = _portfolioGeneration;
-    final finished = await Navigator.of(context).push<bool>(
+    // A filed workday says "Back to the street": closing it returns to
+    // Career, as the button promises.
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => WorkdayScreen(
           assignmentId: assignmentId,
@@ -1635,14 +1876,12 @@ class _ProductExperienceState extends State<ProductExperience>
         ),
       ),
     );
-    if (finished == true && mounted && generation == _portfolioGeneration) {
-      _shellKey.currentState?.select(ProductTab.desk);
-    }
   }
 
   Widget _shell(OnboardingProfile profile) {
+    final l10n = context.l10n, formats = context.formats;
     _ensureDailyDesk();
-    final realTotal = realTotalBalance(widget.account, _holdingPrice);
+    final realTotal = realTotalBalance(widget.account, _holdingPrice, formats);
     if (_reminderCareerPending) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
@@ -1663,7 +1902,7 @@ class _ProductExperienceState extends State<ProductExperience>
       onTabChanged: _productTabChanged,
       desk: !_realMoney && _portfolio == null && _latestReceipt == null
           ? _PaperDeskUnavailable(
-              message: _paperDeskMessage,
+              message: _paperDeskMessage(l10n),
               loading:
                   _portfolioLoading ||
                   _paperAccountPhase == AccountPhase.initializing ||
@@ -1674,15 +1913,18 @@ class _ProductExperienceState extends State<ProductExperience>
               snapshot: _deskSnapshot(profile),
               real: _realMoney,
               onSwitchMode: _switchMoneyMode,
-              realBalance: realTotal?.total ?? realCashBalance(widget.account),
-              realBalanceLabel: realTotal == null ? null : 'Total balance',
-              realSolBalance: realSolBalance(widget.account),
+              realBalance:
+                  realTotal?.total ?? realCashBalance(widget.account, formats),
+              realBalanceLabel: realTotal == null
+                  ? null
+                  : l10n.appRealBalanceLabel,
+              realSolBalance: realSolBalance(widget.account, formats),
               realBalanceNote:
                   widget.account?.portfolioState?.portfolioIsFresh != true
-                  ? 'Updating balance…'
+                  ? l10n.appRealBalanceUpdating
                   : realTotal == null
-                  ? 'USDC available'
-                  : '${realTotal.cash} cash · ${realTotal.stocks} in stocks',
+                  ? l10n.appRealBalanceUsdcAvailable
+                  : l10n.appRealBalanceSplit(realTotal.cash, realTotal.stocks),
               realHoldings: RealHoldings(
                 account: widget.account,
                 logoForAsset: (holding) =>
@@ -1706,11 +1948,11 @@ class _ProductExperienceState extends State<ProductExperience>
               statusMessage: _realMoney
                   ? null
                   : _portfolioFailure != null && _career.stale
-                  ? 'Showing your last confirmed paper desk and career record. Trading is paused until Trimmy reconnects.'
+                  ? l10n.appDeskStaleBoth
                   : _portfolioFailure != null
-                  ? 'Showing your last confirmed paper desk. Trading is paused until Trimmy reconnects.'
+                  ? l10n.appDeskStalePaper
                   : _career.stale
-                  ? 'Showing your last confirmed career record. Refresh to update it.'
+                  ? l10n.appCareerStale
                   : null,
               onRetry: _portfolioFailure == null && !_career.stale
                   ? null
@@ -1765,16 +2007,23 @@ class _ProductExperienceState extends State<ProductExperience>
         dailyDesk: _dailyDesk == null
             ? null
             : CareerWorld(controller: _dailyDesk!, onOpen: _openDailyDesk),
+        banner: _deskStory == null
+            ? null
+            : DailyDeskEntry(
+                controller: _deskStory!,
+                onOpen: _openDeskStory,
+                spacing: 0,
+              ),
         personaId: profile.persona?.id,
         principalKey: _career.principalKey,
         activityWeekLoader: _career.activityWeek,
         signedIn: _signedIn,
         career: _career.summary,
         careerLoading: _career.loading && !_career.hasConfirmedSummary,
-        careerMessage: _careerStatusMessage,
+        careerMessage: _careerStatusMessage(l10n),
         missions: _coherentMissionBoard,
         missionsLoading: _missions.loading && !_missions.hasConfirmedBoard,
-        missionsMessage: _missionsStatusMessage,
+        missionsMessage: _missionsStatusMessage(l10n),
         onRetryCareer: _career.failure == null ? null : _refreshCareer,
         onRetryMissions: _missions.failure == null && !_careerMissionMismatch
             ? null
@@ -1787,16 +2036,16 @@ class _ProductExperienceState extends State<ProductExperience>
         promotionLoading: _promotionPreparing || _missions.promoting,
         onPromote: _career.stale || _missions.stale ? null : _promoteCareer,
         onSignIn: _signedIn
-            ? () => _message('Your desk is already saved.')
+            ? () => _message(context.l10n.appDeskAlreadySaved)
             : _openSignIn,
         onOpenMarket: () => _shellKey.currentState?.select(ProductTab.market),
       ),
       profile: ProfileScreen(
         handle: profile.handle ?? '',
-        persona: profile.persona?.label ?? '',
+        persona: profile.persona?.label(l10n) ?? '',
         signedIn: _signedIn,
         career: _career.summary,
-        careerMessage: _careerStatusMessage,
+        careerMessage: _careerStatusMessage(l10n),
         onRetryCareer: () => unawaited(_career.refresh()),
         onSettings: _openSettings,
         onSignIn: _openSignIn,
@@ -1819,7 +2068,9 @@ class _ProductExperienceState extends State<ProductExperience>
       loading:
           _market?.starterStatus == MarketPageStatus.loading ||
           _portfolioLoading,
-      message: !_paperDeskReady ? _paperDeskMessage : _market?.starterMessage,
+      message: !_paperDeskReady
+          ? _paperDeskMessage(context.l10n)
+          : _market?.starterIssue?.message(context.l10n),
       onRetry: () async {
         await Future.wait<void>([
           if (_market != null) _market!.loadStarterPicks(),
@@ -1827,6 +2078,9 @@ class _ProductExperienceState extends State<ProductExperience>
         ]);
       },
       onConfirmed: (receipt) {
+        UsageScope.of(context).once(
+          events.ProductEvent.onboardingStep(events.OnboardingStep.firstOrder),
+        );
         final company = _knownCompany(receipt.assetId);
         if (company == null) return;
         _orderConfirmed(
@@ -1838,7 +2092,12 @@ class _ProductExperienceState extends State<ProductExperience>
         );
       },
       onFinished: _startFirstStockFollowup,
-      onExit: widget.session.skipIntroduction,
+      onExit: () {
+        UsageScope.of(context).track(
+          events.ProductEvent.onboardingSkip(events.OnboardingStep.firstTrade),
+        );
+        return widget.session.skipIntroduction();
+      },
     );
   }
 
@@ -1858,10 +2117,10 @@ class _ProductExperienceState extends State<ProductExperience>
       total: market.total,
       hasMore: market.hasMore,
       loadingMore: market.loadingMore,
-      loadMoreMessage: market.loadMoreMessage,
+      loadMoreMessage: market.loadMoreIssue?.message(context.l10n),
       onLoadMore: market.loadMore,
       status: market.status,
-      statusMessage: market.message,
+      statusMessage: market.issue?.message(context.l10n),
       onRetry: () async {
         await market.loadCatalog();
         await _retryPaperDesk();
@@ -1873,7 +2132,7 @@ class _ProductExperienceState extends State<ProductExperience>
       intro: firstTrade
           ? _FirstTradePrompt(
               ready: _paperDeskReady,
-              message: _paperDeskMessage,
+              message: _paperDeskMessage(context.l10n),
               onRetry: _retryPaperDesk,
             )
           : null,
@@ -1899,6 +2158,9 @@ class _ProductExperienceState extends State<ProductExperience>
   /// Sending USDC, SOL or a stock token to another Solana wallet.
   Future<void> _openSend() async {
     if (!_realMoney || !_signedIn || widget.account == null) return;
+    UsageScope.of(
+      context,
+    ).track(events.ProductEvent.moneyAction(events.MoneyAction.sendOpen));
     final account = widget.account;
     final generation = _portfolioGeneration;
     final origin = PracticeAccountConfig.fromEnvironment().apiUri;
@@ -1906,6 +2168,11 @@ class _ProductExperienceState extends State<ProductExperience>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      // A drag closes a sheet past its PopScope, even while a send or an
+      // order is being confirmed. These sheets close with their own buttons.
+      enableDrag: false,
+      // A typed address and amount are not lost to a stray tap outside.
+      isDismissible: false,
       useSafeArea: true,
       backgroundColor: Colors.white,
       shape: productSquircle(30),
@@ -1942,6 +2209,7 @@ class _ProductExperienceState extends State<ProductExperience>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       backgroundColor: Colors.white,
       shape: productSquircle(30),
@@ -1972,6 +2240,9 @@ class _ProductExperienceState extends State<ProductExperience>
     if (!_signedIn) await _openSignIn();
     if (!mounted || !_signedIn || widget.account == null) return;
     final mode = MoneyModeScope.of(context);
+    UsageScope.of(
+      context,
+    ).track(events.ProductEvent.moneyAction(events.MoneyAction.addMoneyOpen));
     if (mode != null && !mode.real) await mode.select(true);
     if (!mounted) return;
     await showModalBottomSheet<void>(
@@ -1994,16 +2265,20 @@ class _ProductExperienceState extends State<ProductExperience>
     if (!mounted) return;
     if (!_realMoney &&
         (_httpOrders == null || _portfolio == null || _paperResetApplying)) {
-      _message('Your desk is reconnecting. Try again in a moment.');
+      _message(context.l10n.appDeskReconnecting);
       return;
     }
     final generation = _portfolioGeneration;
     final principalKey = _paperPrincipalKey;
     final repository = _httpOrders;
+    UsageScope.of(
+      context,
+    ).track(events.ProductEvent.moneyAction(events.MoneyAction.fastBuyOpen));
     ReviewFeedback.shared.press();
     await showModalBottomSheet<PaperOrderReceipt>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       backgroundColor: Colors.white,
       showDragHandle: false,
@@ -2096,6 +2371,7 @@ class _ProductExperienceState extends State<ProductExperience>
         listenable: Listenable.merge([_portfolioViewRevision, chosenMint]),
         builder: (context, _) {
           // Keep an already-open asset route aligned with mode changes made in Settings.
+          final l10n = context.l10n;
           final mode = MoneyModeScope.of(context);
           final real = _realMoney;
           final caps = _liveCapabilities;
@@ -2139,7 +2415,9 @@ class _ProductExperienceState extends State<ProductExperience>
             details: MarketStockDetails(
               company: selectedCompany,
               position: _realMoney ? null : position,
-              versions: company.asset.variants.map(_version).toList(),
+              versions: company.asset.variants
+                  .map((variant) => _version(variant, l10n))
+                  .toList(),
             ),
             orderRepository: _orders,
             clientOrderId: paperUuidV4,
@@ -2155,7 +2433,7 @@ class _ProductExperienceState extends State<ProductExperience>
                 : receipt?.positionShares ?? persisted?.quantity ?? '0',
             realPositionLabel: liveHolding == null
                 ? null
-                : '${liveGroupedDecimal(liveHolding.displayAmount ?? liveHolding.rawTokenUnits)} ${liveHolding.symbol}',
+                : '${context.formats.number(liveGroupedDecimal(liveHolding.displayAmount ?? liveHolding.rawTokenUnits))} ${liveHolding.symbol}',
             onRetryTrading: _realMoney && _liveCapabilitiesFailed
                 ? () => unawaited(_refreshLiveCapabilities())
                 : null,
@@ -2170,7 +2448,11 @@ class _ProductExperienceState extends State<ProductExperience>
                         marketNote: switch (option.asset?.market) {
                           final market?
                               when !market.open || market.usSessions =>
-                            market.label(DateTime.now()),
+                            market.label(
+                              DateTime.now(),
+                              context.l10n,
+                              context.formats,
+                            ),
                           _ => null,
                         },
                         marketOpen: option.asset?.marketOpen ?? true,
@@ -2186,7 +2468,7 @@ class _ProductExperienceState extends State<ProductExperience>
                     liveAsset == null
                 ? () async {
                     await mode.select(false);
-                    if (mounted) _message('Switched to Paper.');
+                    if (mounted) _message(this.context.l10n.appSwitchedToPaper);
                   }
                 : null,
             recentOrders: _realMoney
@@ -2226,19 +2508,19 @@ class _ProductExperienceState extends State<ProductExperience>
                 : _paperDeskReady,
             tradingMessage: real
                 ? _liveCapabilitiesFailed
-                      ? 'Trading could not connect.'
+                      ? l10n.appTradingCouldNotConnect
                       : caps == null
-                      ? 'Checking trading…'
+                      ? l10n.appTradingChecking
                       : !caps.enabled
-                      ? 'Trading is temporarily paused.'
+                      ? l10n.appTradingPaused
                       : liveAsset == null
                       ? options.length == 1
                             ? options.single.reason
-                            : 'Not tradeable with real money yet.'
+                            : l10n.appTradingNotTradeable
                       : null
                 : _paperDeskReady
                 ? null
-                : _paperDeskMessage,
+                : _paperDeskMessage(l10n),
           );
         },
       ),
@@ -2261,21 +2543,22 @@ class _ProductExperienceState extends State<ProductExperience>
     }
   }
 
-  MarketVersionInfo _version(StockVariant variant) => MarketVersionInfo(
-    symbol: variant.symbol ?? variant.label ?? variant.variantId,
-    issuer: variant.issuer ?? 'Issuer unavailable',
-    mint: variant.mint,
-    backingDisclosure: 'Backing details are not available in this market read.',
-    tradingHours: 'Trades on chain. Issuer hours are unavailable.',
-    status: variant.advisory == null
-        ? MarketVersionStatus.unknown
-        : switch (variant.advisory!.status) {
-            StockAdvisoryStatus.blocked => MarketVersionStatus.paused,
-            StockAdvisoryStatus.caution ||
-            StockAdvisoryStatus.compromised => MarketVersionStatus.risky,
-            StockAdvisoryStatus.unknown => MarketVersionStatus.unknown,
-          },
-  );
+  MarketVersionInfo _version(StockVariant variant, AppLocalizations l10n) =>
+      MarketVersionInfo(
+        symbol: variant.symbol ?? variant.label ?? variant.variantId,
+        issuer: variant.issuer ?? l10n.appVersionIssuerUnavailable,
+        mint: variant.mint,
+        backingDisclosure: l10n.appVersionBackingUnavailable,
+        tradingHours: l10n.appVersionTradingHoursUnavailable,
+        status: variant.advisory == null
+            ? MarketVersionStatus.unknown
+            : switch (variant.advisory!.status) {
+                StockAdvisoryStatus.blocked => MarketVersionStatus.paused,
+                StockAdvisoryStatus.caution ||
+                StockAdvisoryStatus.compromised => MarketVersionStatus.risky,
+                StockAdvisoryStatus.unknown => MarketVersionStatus.unknown,
+              },
+      );
 
   void _orderConfirmed(
     MarketCompany company,
@@ -2372,6 +2655,14 @@ class _ProductExperienceState extends State<ProductExperience>
   }
 
   void _productTabChanged(ProductTab tab) {
+    UsageScope.of(context).track(
+      events.ProductEvent.tabView(switch (tab) {
+        ProductTab.desk => events.ProductTab.desk,
+        ProductTab.market => events.ProductTab.market,
+        ProductTab.floor => events.ProductTab.career,
+        ProductTab.profile => events.ProductTab.profile,
+      }),
+    );
     if (_dailyDesk != null) unawaited(_dailyDesk!.refresh());
     if (tab == ProductTab.desk) {
       if (_realMoney) unawaited(_refreshRealPortfolio());
@@ -2405,11 +2696,11 @@ class _ProductExperienceState extends State<ProductExperience>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'A simulator assignment',
+                  sheet.l10n.appRealMissionTitle,
                   style: Theme.of(sheet).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 12),
-                const Text('Complete this task on your training desk.'),
+                Text(sheet.l10n.appRealMissionBody),
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: () async {
@@ -2417,7 +2708,7 @@ class _ProductExperienceState extends State<ProductExperience>
                     await MoneyModeScope.of(context)?.select(false);
                     if (mounted) _openCareerMission(mission);
                   },
-                  child: const Text('Open training desk'),
+                  child: Text(sheet.l10n.appRealMissionButton),
                 ),
               ],
             ),
@@ -2437,15 +2728,13 @@ class _ProductExperienceState extends State<ProductExperience>
     if (currentMission?.status != CareerMissionStatus.ready) return;
     if (mission.id == CareerMissionId.writeAReason) {
       if (_reasonedOrderIds.isNotEmpty) {
-        _message('Your saved reason is being checked. Refresh your Career.');
+        _message(context.l10n.appReasonBeingChecked);
         unawaited(_missions.refresh());
         return;
       }
       final portfolio = _portfolio;
       if (!_paperDeskReady || portfolio == null) {
-        _message(
-          'Your confirmed paper desk must be online before you can write this reason.',
-        );
+        _message(context.l10n.appReasonNeedsPaperDesk);
         unawaited(_retryPaperDesk());
         return;
       }
@@ -2458,9 +2747,7 @@ class _ProductExperienceState extends State<ProductExperience>
           _pendingBuyReasonTarget(portfolio);
       if (target == null) {
         _shellKey.currentState?.select(ProductTab.market);
-        _message(
-          'This mission needs a confirmed paper buy you still hold. Choose a stock when you are ready.',
-        );
+        _message(context.l10n.appReasonNeedsPaperBuy);
         return;
       }
       unawaited(_openPaperReason(target));
@@ -2505,7 +2792,7 @@ class _ProductExperienceState extends State<ProductExperience>
         repository == null ||
         _career.stale ||
         _missions.stale) {
-      _message('Refresh the Floor before claiming this promotion.');
+      _message(context.l10n.appPromotionRefreshFirst);
       _refreshCareer();
       return;
     }
@@ -2533,9 +2820,9 @@ class _ProductExperienceState extends State<ProductExperience>
             repository: repository,
           )) {
         if (mounted && mutationId == null) {
-          _message('Your promotion could not be prepared. Try again.');
+          _message(context.l10n.appPromotionNotPrepared);
         } else if (mounted && currentEligible == null) {
-          _message('Your career changed. Refresh the Floor and try again.');
+          _message(context.l10n.appPromotionCareerChanged);
         }
         return;
       }
@@ -2635,7 +2922,7 @@ class _ProductExperienceState extends State<ProductExperience>
     final principalKey = _paperPrincipalKey;
     final repository = _httpOrders;
     if (repository == null || principalKey == null || _reasonRoute != null) {
-      _message('Your paper desk is still opening. Try again.');
+      _message(context.l10n.appPaperDeskStillOpening);
       return;
     }
     var company = _knownCompany(target.assetId);
@@ -2690,7 +2977,7 @@ class _ProductExperienceState extends State<ProductExperience>
     try {
       await widget.session.markFirstTradeComplete();
     } catch (_) {
-      if (mounted) _message('The trade is safe, but this step was not saved.');
+      if (mounted) _message(context.l10n.appFirstTradeStepNotSaved);
     }
   }
 
@@ -2702,7 +2989,7 @@ class _ProductExperienceState extends State<ProductExperience>
     if (portfolio?.hasTraded != true && receipt == null) {
       return DeskSnapshot.newRookie(
         handle: profile.handle ?? '',
-        wallStreetLine: WallStreetClock.label(DateTime.now()),
+        wallStreetLine: WallStreetClock.label(DateTime.now(), context.l10n),
         rank: career?.rank.label,
         streak: career?.streak.days,
         trims: career?.trims.total,
@@ -2719,7 +3006,7 @@ class _ProductExperienceState extends State<ProductExperience>
       handle: profile.handle ?? '',
       paperValue: projection.paperValue,
       paperValueState: projection.valueState,
-      wallStreetLine: WallStreetClock.label(DateTime.now()),
+      wallStreetLine: WallStreetClock.label(DateTime.now(), context.l10n),
       rank: career?.rank.label,
       streak: career?.streak.days,
       trims: career?.trims.total,
@@ -2821,24 +3108,31 @@ class _ProductExperienceState extends State<ProductExperience>
   }
 
   Future<void> _openAssetId(String id, {String? variantMint}) async {
+    // A second tap while the company is looked up does not open it twice.
+    if (_assetOpening) return;
+    _assetOpening = true;
     final generation = _portfolioGeneration;
     try {
       final company = _knownCompany(id) ?? await _market?.findCompany(id);
       if (!mounted || generation != _portfolioGeneration) return;
       if (company == null) {
-        _message('This stock couldn’t open. Try again.');
+        _message(context.l10n.appStockCouldNotOpen);
         return;
       }
       // A held token that discovery does not list still opens its company.
       final listed =
           variantMint != null &&
           company.asset.variants.any((v) => v.mint == variantMint);
+      // The page is opening: from inside it, other companies may open.
+      _assetOpening = false;
       await _openCompany(
         listed ? company.withVariant(variantMint) : company,
         variantMint: listed ? variantMint : null,
       );
     } catch (_) {
-      if (mounted) _message('This stock couldn’t open. Try again.');
+      if (mounted) _message(context.l10n.appStockCouldNotOpen);
+    } finally {
+      _assetOpening = false;
     }
   }
 
@@ -2851,7 +3145,7 @@ class _ProductExperienceState extends State<ProductExperience>
         return;
       }
       if (origin == null) {
-        _message('History couldn’t connect. Try again.');
+        _message(context.l10n.appHistoryCouldNotConnect);
         return;
       }
       Navigator.of(context).push<void>(
@@ -2874,10 +3168,10 @@ class _ProductExperienceState extends State<ProductExperience>
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
+        builder: (pageContext) => Scaffold(
           backgroundColor: Colors.white,
           appBar: AppBar(
-            title: const Text('History'),
+            title: Text(pageContext.l10n.commonHistory),
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.transparent,
           ),
@@ -2915,7 +3209,7 @@ class _ProductExperienceState extends State<ProductExperience>
                         category: ReasonReportCategory.other,
                       );
                   if (mounted && !done) {
-                    _message('Report didn’t send. Try again.');
+                    _message(context.l10n.appReportNotSent);
                   }
                 },
           onBlock: widget.account?.relationshipsController == null
@@ -2928,7 +3222,7 @@ class _ProductExperienceState extends State<ProductExperience>
                         knownHandle: post.handle,
                       );
                   if (mounted && !done) {
-                    _message('Couldn’t block this trader. Try again.');
+                    _message(context.l10n.appBlockFailed);
                   }
                 },
         ),
@@ -2986,29 +3280,30 @@ class _ProductExperienceState extends State<ProductExperience>
   }
 
   Future<void> _openSettings() async {
-    final generation = _portfolioGeneration;
-    final account = widget.account;
-    final principalKey = _paperPrincipalKey;
-    final portfolio = account?.portfolioRepository;
+    // A second tap while Settings opens does not open it twice.
+    if (_settingsOpen || !mounted || widget.session.profile == null) return;
+    final portfolio = widget.account?.portfolioRepository;
+    // Settings opens at once; its wallet rows fill in when this refresh
+    // lands (the account forwards portfolio changes to the screen), and stay
+    // explicitly unavailable if it fails.
     if (_signedIn && portfolio != null) {
-      try {
-        await portfolio.refresh();
-      } catch (_) {
-        // The screen keeps wallet details explicitly unavailable.
-      }
+      unawaited(portfolio.refresh().catchError((Object _) {}));
     }
-    if (!mounted ||
-        generation != _portfolioGeneration ||
-        !identical(account, widget.account) ||
-        principalKey != _paperPrincipalKey ||
-        widget.session.profile == null) {
-      return;
+    _settingsOpen = true;
+    try {
+      await _pushSettings();
+    } finally {
+      _settingsOpen = false;
     }
+  }
+
+  Future<void> _pushSettings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ListenableBuilder(
           listenable: Listenable.merge([
             ReviewFeedback.shared,
+            _usageSharing,
             ?_tradePush,
             widget.session,
             if (widget.account != null) widget.account!,
@@ -3018,10 +3313,33 @@ class _ProductExperienceState extends State<ProductExperience>
               if (kind != SettingsNotificationKind.tradesAndReceipts) return;
               await _tradePush?.setEnabled(value);
               final error = _tradePush?.error;
-              if (mounted && error != null) _message(error);
+              if (mounted) {
+                UsageScope.of(this.context).track(
+                  events.ProductEvent.pushOptIn(
+                    enabled: value && error == null,
+                    permission: !value
+                        ? events.PermissionOutcome.notAsked
+                        : error == null
+                        ? events.PermissionOutcome.granted
+                        : events.PermissionOutcome.denied,
+                  ),
+                );
+              }
+              if (mounted && error != null) {
+                _message(error.message(this.context.l10n));
+              }
             },
             onSoundChanged: (value) =>
                 unawaited(ReviewFeedback.shared.setSound(value)),
+            usageEnabled: _usageSharing.value ?? false,
+            onUsageChanged: UsageScope.of(this.context).recorder == null
+                ? null
+                : (value) {
+                    _usageSharing.value = value;
+                    unawaited(
+                      UsageScope.of(this.context).recorder!.setEnabled(value),
+                    );
+                  },
             onHapticsChanged: (value) =>
                 unawaited(ReviewFeedback.shared.setHaptics(value)),
             onChangePersona: _openPersona,
@@ -3033,7 +3351,14 @@ class _ProductExperienceState extends State<ProductExperience>
                   builder: (pageContext) => ReminderPreferencePage(
                     preferences: widget.preferences,
                     principal: principal,
+                    syncPreferences: widget.account?.syncReminderPreferences,
+                    setReminder: (preference) =>
+                        ProductNotificationPermission.setReminder(
+                          preference,
+                          journey: _dailyDesk?.journey,
+                        ),
                     onDone: () async {
+                      _syncReminder();
                       if (pageContext.mounted) Navigator.pop(pageContext);
                     },
                   ),
@@ -3043,7 +3368,7 @@ class _ProductExperienceState extends State<ProductExperience>
             onHelp: () => _openInformation(ProductInformation.contact),
             onTerms: () => _openInformation(ProductInformation.terms),
             onPrivacy: () => _openInformation(ProductInformation.privacy),
-            state: _settingsState(),
+            state: _settingsState(context.l10n, context.formats),
             reasonPrivacy: _reasonPrivacy.bound ? _reasonPrivacy : null,
             onSignIn: _openSignIn,
             onSignOut: _signedIn
@@ -3051,7 +3376,7 @@ class _ProductExperienceState extends State<ProductExperience>
                 : null,
             onWalletCopy: (address) => unawaited(
               Clipboard.setData(ClipboardData(text: address)).then((_) {
-                if (mounted) _message('Wallet address copied.');
+                if (mounted) _message(this.context.l10n.appWalletAddressCopied);
               }),
             ),
             onWalletExport: _walletRecoveryUri == null
@@ -3082,7 +3407,10 @@ class _ProductExperienceState extends State<ProductExperience>
     );
   }
 
-  ProductSettingsState _settingsState() {
+  ProductSettingsState _settingsState(
+    AppLocalizations l10n,
+    AppFormats formats,
+  ) {
     final profile = widget.session.profile!;
     final paperLimit = int.tryParse(_career.summary?.rank.paperLimit ?? '');
     final wallet =
@@ -3093,7 +3421,7 @@ class _ProductExperienceState extends State<ProductExperience>
       account: SettingsAccountState(
         signedIn: _signedIn,
         handle: profile.handle == null ? '' : '@${profile.handle}',
-        persona: profile.persona?.label ?? '',
+        persona: profile.persona?.label(l10n) ?? '',
       ),
       notifications: {
         if (_tradePush?.available == true || _tradePush?.enabled == true)
@@ -3102,10 +3430,10 @@ class _ProductExperienceState extends State<ProductExperience>
             updating: _tradePush!.busy,
           ),
       },
-      quietHours: const SettingsQuietHours(
+      quietHours: SettingsQuietHours(
         enabled: false,
-        startLabel: '10:00 PM',
-        endLabel: '7:00 AM',
+        startLabel: formats.time12(DateTime(2000, 1, 1, 22)),
+        endLabel: formats.time12(DateTime(2000, 1, 1, 7)),
         available: false,
       ),
       appearance: SettingsAppearanceState(
@@ -3113,7 +3441,6 @@ class _ProductExperienceState extends State<ProductExperience>
         hapticsEnabled: ReviewFeedback.shared.haptics,
         animationsEnabled: !reduceMotion,
         systemReduceMotionEnabled: reduceMotion,
-        languageLabel: 'English',
       ),
       paper: SettingsPaperState(
         limit: paperLimit ?? 10000,
@@ -3143,6 +3470,7 @@ class _ProductExperienceState extends State<ProductExperience>
     _entryAccountGateOpen = true;
     _skipIntroAfterAuth = false;
     await widget.preferences.remove(guestChoiceKey);
+    await ProductNotificationPermission.setReminder('off');
     await _tradePush?.beforeSignOut();
     await widget.account?.signOut();
     if (!mounted) return;
@@ -3154,7 +3482,7 @@ class _ProductExperienceState extends State<ProductExperience>
     final close = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Close your account?'),
+        title: Text(dialogContext.l10n.appCloseAccountTitle),
         content: Text(
           widget
                       .account
@@ -3163,8 +3491,8 @@ class _ProductExperienceState extends State<ProductExperience>
                       ?.embeddedSolanaWallet
                       .isCandidate !=
                   true
-              ? 'You will lose access to the saved account. Records that must be kept stay protected.'
-              : 'Keep access to your wallet before closing your account. Closing will not move its funds. You will lose access to your saved desk.',
+              ? dialogContext.l10n.appCloseAccountBodyNoWallet
+              : dialogContext.l10n.appCloseAccountBodyWallet,
         ),
         actions: [
           if (_walletRecoveryUri != null)
@@ -3173,25 +3501,55 @@ class _ProductExperienceState extends State<ProductExperience>
                 Navigator.pop(dialogContext, false);
                 unawaited(_openWalletRecovery());
               },
-              child: const Text('Back up wallet'),
+              child: Text(dialogContext.l10n.appCloseAccountBackUpWallet),
             ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(dialogContext.l10n.commonCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: ProductColor.loss),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Close account'),
+            child: Text(dialogContext.l10n.appCloseAccountConfirm),
           ),
         ],
       ),
     );
-    if (close != true) return;
-    await widget.account?.closeAccount();
+    final account = widget.account;
+    if (close != true || account == null || !mounted) return;
+    // Closing can take a few seconds; nothing else can be tapped meanwhile.
+    final busy = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox.square(
+                dimension: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              const SizedBox(width: 18),
+              Expanded(child: Text(dialogContext.l10n.appCloseAccountClosing)),
+            ],
+          ),
+        ),
+      ),
+    );
+    final navigator = Navigator.of(context);
+    unawaited(navigator.push(busy));
+    await account.closeAccount();
+    if (busy.isActive) navigator.removeRoute(busy);
     if (!mounted) return;
-    final navigator = Navigator.maybeOf(context);
-    if (navigator?.canPop() == true) navigator!.pop();
+    // A failed closure leaves the player signed in with an open account:
+    // stay in Settings and say so, instead of closing it as if it worked.
+    if (account.errorCode?.startsWith('PRACTICE_ACCOUNT_CLOSURE') == true) {
+      _message(context.l10n.appCloseAccountFailed);
+      return;
+    }
+    final settings = Navigator.maybeOf(context);
+    if (settings?.canPop() == true) settings!.pop();
   }
 
   Uri? get _walletRecoveryUri {
@@ -3216,7 +3574,7 @@ class _ProductExperienceState extends State<ProductExperience>
       // independently; only the expected public address leaves this app.
     }
     if (mounted && generation == _portfolioGeneration) {
-      _message('Couldn’t open wallet backup. Try again.');
+      _message(context.l10n.appWalletBackupFailed);
     }
   }
 
@@ -3254,7 +3612,7 @@ class _FirstTradePrompt extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                ready ? 'Pick a company. Your first trade is free.' : message,
+                ready ? context.l10n.appFirstTradePrompt : message,
                 style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   height: 1.3,
@@ -3265,7 +3623,7 @@ class _FirstTradePrompt extends StatelessWidget {
                 TextButton(
                   key: const ValueKey('first-trade-paper-retry'),
                   onPressed: onRetry,
-                  child: const Text('Try again'),
+                  child: Text(context.l10n.commonTryAgain),
                 ),
               ],
             ],
@@ -3282,17 +3640,22 @@ class _ProductProfileUnavailable extends StatelessWidget {
     required this.loading,
     required this.onRetry,
   });
-  final String message;
+
+  /// Shown once loading has failed. Null while loading.
+  final String? message;
   final bool loading;
   final Future<void> Function() onRetry;
 
   @override
   Widget build(BuildContext context) => ProductStatePage(
     artwork: TrimmyLiquidMark(size: 112, animate: loading),
-    title: loading ? 'Opening Trimmy' : 'Couldn’t open Trimmy',
+    title: loading
+        ? context.l10n.appOpeningTrimmy
+        : context.l10n.appCouldNotOpenTrimmy,
     message: loading ? null : message,
     actions: [
-      if (!loading) ProductButton(label: 'Try again', onPressed: onRetry),
+      if (!loading)
+        ProductButton(label: context.l10n.commonTryAgain, onPressed: onRetry),
     ],
   );
 }
@@ -3316,21 +3679,19 @@ class _PaperDeskUnavailable extends StatelessWidget {
             animatedFile: 'nav-plumpy-desk.gif',
             size: 96,
           ),
-    title: loading ? 'Opening your desk' : 'Couldn’t open your desk',
+    title: loading
+        ? context.l10n.appOpeningDesk
+        : context.l10n.appCouldNotOpenDesk,
     message: loading ? null : message,
     actions: [
-      if (!loading) ProductButton(label: 'Try again', onPressed: onRetry),
+      if (!loading)
+        ProductButton(label: context.l10n.commonTryAgain, onPressed: onRetry),
     ],
   );
 }
 
 class _CareerUnavailable extends StatelessWidget {
-  const _CareerUnavailable({
-    required this.message,
-    required this.loading,
-    required this.onRetry,
-  });
-  final String message;
+  const _CareerUnavailable({required this.loading, required this.onRetry});
   final bool loading;
   final Future<void> Function() onRetry;
 
@@ -3343,10 +3704,13 @@ class _CareerUnavailable extends StatelessWidget {
             animatedFile: 'goal-chart-animated.gif',
             size: 96,
           ),
-    title: loading ? 'Opening your trade' : 'Couldn’t load your trade',
-    message: loading ? null : 'Try again to see your confirmed order.',
+    title: loading
+        ? context.l10n.appOpeningTrade
+        : context.l10n.appCouldNotLoadTrade,
+    message: loading ? null : context.l10n.appCouldNotLoadTradeBody,
     actions: [
-      if (!loading) ProductButton(label: 'Try again', onPressed: onRetry),
+      if (!loading)
+        ProductButton(label: context.l10n.commonTryAgain, onPressed: onRetry),
     ],
   );
 }

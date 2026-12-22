@@ -3,6 +3,7 @@ import '../../ui_review/review_feedback.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../markets/followed_stocks_controller.dart';
 import '../../markets/followed_stocks.dart';
 import 'live_trading.dart';
@@ -10,6 +11,7 @@ import 'market_craft.dart';
 import 'market_models.dart';
 import 'market_research_gateway.dart';
 import 'market_search_page.dart';
+import '../shell/product_tab_top.dart';
 
 enum MarketPageStatus { loading, ready, offline, error }
 
@@ -64,10 +66,14 @@ class FoundationMarketPage extends StatefulWidget {
   State<FoundationMarketPage> createState() => _FoundationMarketPageState();
 }
 
-class _FoundationMarketPageState extends State<FoundationMarketPage> {
+class _FoundationMarketPageState extends State<FoundationMarketPage>
+    with ProductTabTopListener {
   late MarketList _list;
   MarketSort _sort = MarketSort.featured;
   final Map<String, MarketCompany> _resolved = {};
+  final _scroll = ScrollController();
+  bool _pagePending = false, _pageCheckScheduled = false;
+  List<MarketCompany>? _lastAutoPage;
   bool _resolving = false;
   bool _resolveFailed = false;
 
@@ -111,6 +117,7 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
   void initState() {
     super.initState();
     _list = widget.initialList;
+    _scroll.addListener(_checkForMore);
     widget.following?.addListener(_followingChanged);
   }
 
@@ -128,8 +135,12 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
   }
 
   @override
+  void onTabTop() => productScrollTo(context, _scroll, 0);
+
+  @override
   void dispose() {
     widget.following?.removeListener(_followingChanged);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -165,13 +176,43 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
       widget.hasMore &&
       widget.loadMoreMessage == null;
 
-  void _continueLoadingAll() {
-    if (!_loadingAll || widget.loadingMore) return;
+  void _schedulePageCheck() {
+    if (_pageCheckScheduled) return;
+    _pageCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _loadingAll && !widget.loadingMore) {
-        unawaited(widget.onLoadMore?.call());
-      }
+      _pageCheckScheduled = false;
+      if (mounted) _checkForMore();
     });
+  }
+
+  void _checkForMore() {
+    if (!mounted ||
+        !_scroll.hasClients ||
+        !widget.hasMore ||
+        widget.status != MarketPageStatus.ready ||
+        widget.loadingMore ||
+        _pagePending ||
+        widget.loadMoreMessage != null ||
+        _activeList == MarketList.following ||
+        widget.onLoadMore == null ||
+        identical(_lastAutoPage, widget.companies)) {
+      return;
+    }
+    if (_loadingAll || _scroll.position.extentAfter <= 500) {
+      _lastAutoPage = widget.companies;
+      unawaited(_requestMore());
+    }
+  }
+
+  Future<void> _requestMore() async {
+    if (_pagePending || widget.loadingMore || widget.onLoadMore == null) return;
+    _pagePending = true;
+    try {
+      await widget.onLoadMore!();
+    } finally {
+      _pagePending = false;
+      if (mounted) _schedulePageCheck();
+    }
   }
 
   MarketList get _activeList {
@@ -221,22 +262,26 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
     }
     if (!mounted) return;
     final changed = following.isFollowing(company.assetId) != wasFollowing;
+    final l10n = context.l10n;
     showProductNotice(
       context,
       changed
           ? wasFollowing
-                ? '${company.name} removed from Following.'
-                : '${company.name} added to Following.'
+                ? l10n.marketFollowRemoved(company.name)
+                : l10n.marketFollowAdded(company.name)
           : following.failure == FollowedStocksFailure.unauthenticated
-          ? 'Sign in to save your watchlist.'
+          ? l10n.marketFollowSignInNeeded
           : following.failure == FollowedStocksFailure.limitReached
-          ? 'Your watchlist is full. Remove a company first.'
-          : 'Following did not change. Try again.',
+          ? l10n.marketFollowListFull
+          : l10n.marketFollowUnchanged,
       action:
           !changed &&
               following.failure == FollowedStocksFailure.unauthenticated &&
               widget.onSignIn != null
-          ? SnackBarAction(label: 'Sign in', onPressed: widget.onSignIn!)
+          ? SnackBarAction(
+              label: l10n.commonSignIn,
+              onPressed: widget.onSignIn!,
+            )
           : null,
     );
   }
@@ -301,8 +346,14 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
 
   @override
   Widget build(BuildContext context) {
-    _continueLoadingAll();
-    final content = _buildBody(context);
+    _schedulePageCheck();
+    final content = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        _schedulePageCheck();
+        return false;
+      },
+      child: _buildBody(context),
+    );
     return Scaffold(
       backgroundColor: MarketPalette.paper,
       body: SafeArea(
@@ -314,8 +365,10 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
   }
 
   Widget _buildBody(BuildContext context) {
+    final l10n = context.l10n;
     final companies = _visibleCompanies;
     return CustomScrollView(
+      controller: _scroll,
       key: const PageStorageKey('foundation-market-scroll'),
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
@@ -327,7 +380,7 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Market',
+                      l10n.marketTitle,
                       style: Theme.of(context).textTheme.headlineLarge
                           ?.copyWith(
                             fontFamily: 'Bricolage Grotesque',
@@ -337,10 +390,10 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                     ),
                   ),
                   Tooltip(
-                    message: 'Sort: ${_activeSort.label}',
+                    message: l10n.marketSortTooltip(_activeSort.label(l10n)),
                     child: Semantics(
                       button: true,
-                      label: 'Sort stocks',
+                      label: l10n.marketSortButtonLabel,
                       child: TextButton(
                         key: const ValueKey('market-sort-button'),
                         style: TextButton.styleFrom(
@@ -364,10 +417,10 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                   ),
                   const SizedBox(width: 6),
                   Tooltip(
-                    message: 'Search companies',
+                    message: l10n.marketSearchButtonLabel,
                     child: Semantics(
                       button: true,
-                      label: 'Search companies',
+                      label: l10n.marketSearchButtonLabel,
                       child: Material(
                         color: const Color(0xFFF3F3F7),
                         shape: marketSquircle(17),
@@ -387,9 +440,12 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                 ],
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Tokenized stocks',
-                style: TextStyle(color: MarketPalette.muted, fontSize: 14),
+              Text(
+                l10n.marketSubtitle,
+                style: const TextStyle(
+                  color: MarketPalette.muted,
+                  fontSize: 14,
+                ),
               ),
               if (widget.intro != null) ...[
                 const SizedBox(height: 12),
@@ -405,7 +461,7 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                     for (final list in _availableLists)
                       _MarketFilter(
                         key: ValueKey('market-list-${list.name}'),
-                        label: list.label,
+                        label: list.label(l10n),
                         selected: list == _activeList,
                         onTap: () {
                           if (ReviewFeedback.shared.haptics) {
@@ -446,16 +502,16 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
             widget.status == MarketPageStatus.offline)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            sliver: SliverToBoxAdapter(child: _statusCard()),
+            sliver: SliverToBoxAdapter(child: _statusCard(l10n)),
           )
         else if (companies.isEmpty && _loadingAll)
-          const SliverPadding(
-            padding: EdgeInsets.all(24),
+          SliverPadding(
+            padding: const EdgeInsets.all(24),
             sliver: SliverToBoxAdapter(
               child: Text(
-                'Checking every stock…',
-                key: ValueKey('market-list-loading-all'),
-                style: TextStyle(color: MarketPalette.muted),
+                l10n.marketLoadingAll,
+                key: const ValueKey('market-list-loading-all'),
+                style: const TextStyle(color: MarketPalette.muted),
               ),
             ),
           )
@@ -471,12 +527,12 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                 children: [
                   Text(
                     _activeList == MarketList.following
-                        ? 'Your watchlist starts here.'
+                        ? l10n.marketEmptyFollowingTitle
                         : _activeList == MarketList.etfs
-                        ? 'No funds to show yet.'
+                        ? l10n.marketEmptyFunds
                         : _activeList == MarketList.preIpo
-                        ? 'No pre-IPO companies to show yet.'
-                        : 'No stocks to show yet.',
+                        ? l10n.marketEmptyPreIpo
+                        : l10n.marketEmptyStocks,
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w700,
@@ -485,13 +541,13 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                   const SizedBox(height: 8),
                   Text(
                     _activeList == MarketList.following
-                        ? 'Tap Follow on a company to keep it here.'
-                        : 'Try searching for a company.',
+                        ? l10n.marketEmptyFollowingBody
+                        : l10n.marketEmptyBody,
                     style: const TextStyle(color: MarketPalette.muted),
                   ),
                   TextButton(
                     onPressed: _openSearch,
-                    child: const Text('Find a company'),
+                    child: Text(l10n.marketFindCompany),
                   ),
                 ],
               ),
@@ -546,7 +602,7 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
           SliverToBoxAdapter(
             child: TextButton(
               onPressed: _loadFollowed,
-              child: const Text('Some stocks could not load. Retry'),
+              child: Text(l10n.marketFollowingLoadFailed),
             ),
           ),
         if (widget.hasMore && _activeList != MarketList.following)
@@ -560,19 +616,24 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
                       widget.loadMoreMessage!,
                       style: const TextStyle(color: MarketPalette.loss),
                     ),
-                  TextButton(
-                    key: const ValueKey('market-load-more'),
-                    onPressed: widget.loadingMore || _loadingAll
-                        ? null
-                        : widget.onLoadMore,
-                    child: Text(
-                      _loadingAll
-                          ? 'Checking every stock…'
-                          : widget.loadingMore
-                          ? 'Loading…'
-                          : 'Load more stocks',
+                  if (widget.loadMoreMessage != null)
+                    TextButton(
+                      key: const ValueKey('market-load-more'),
+                      onPressed: widget.loadingMore ? null : _requestMore,
+                      child: Text(l10n.commonTryAgain),
+                    )
+                  else if (widget.loadingMore || _loadingAll)
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          semanticsLabel: l10n.marketLoadingMore,
+                        ),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -582,7 +643,7 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
     );
   }
 
-  Widget _statusCard() => Semantics(
+  Widget _statusCard(AppLocalizations l10n) => Semantics(
     liveRegion: true,
     child: MarketPanel(
       color: widget.status == MarketPageStatus.error
@@ -594,13 +655,16 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
           Text(
             widget.statusMessage ??
                 (widget.status == MarketPageStatus.offline
-                    ? 'You are offline. Check your connection.'
-                    : 'The market list is unavailable.'),
+                    ? l10n.marketOffline
+                    : l10n.marketListUnavailable),
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),
           if (widget.onRetry != null) ...[
             const SizedBox(height: 12),
-            MarketPrimaryButton(label: 'Try again', onPressed: widget.onRetry),
+            MarketPrimaryButton(
+              label: l10n.commonTryAgain,
+              onPressed: widget.onRetry,
+            ),
           ],
         ],
       ),
@@ -613,36 +677,51 @@ class _FoundationMarketPageState extends State<FoundationMarketPage> {
     final picked = await showModalBottomSheet<MarketSort>(
       context: context,
       useSafeArea: true,
+      // Six options can outgrow a small phone's default sheet: it scrolls,
+      // and keeps clear of the home indicator.
+      isScrollControlled: true,
       backgroundColor: MarketPalette.paper,
       shape: marketSquircle(28),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Sort loaded stocks',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 12),
-            for (final sort in sorts)
-              ListTile(
-                minTileHeight: 52,
-                shape: marketSquircle(16),
-                tileColor: sort == activeSort ? const Color(0xFFF1EBFF) : null,
-                trailing: sort == activeSort
-                    ? const Icon(
-                        Icons.check_rounded,
-                        color: MarketPalette.violet,
-                      )
-                    : null,
-                title: Text(sort.label),
-                onTap: () => Navigator.pop(context, sort),
+      builder: (context) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .8,
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            18,
+            16,
+            28 + MediaQuery.viewPaddingOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                context.l10n.marketSortTitle,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
               ),
-          ],
+              const SizedBox(height: 12),
+              for (final sort in sorts)
+                ListTile(
+                  minTileHeight: 52,
+                  shape: marketSquircle(16),
+                  tileColor: sort == activeSort
+                      ? const Color(0xFFF1EBFF)
+                      : null,
+                  trailing: sort == activeSort
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: MarketPalette.violet,
+                        )
+                      : null,
+                  title: Text(sort.label(context.l10n)),
+                  onTap: () => Navigator.pop(context, sort),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -669,6 +748,8 @@ class MarketCompanyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final formats = context.formats;
     final change = company.dayChangePercent;
     final tint = Color.lerp(company.brandColor, Colors.white, .35)!;
     final large = MediaQuery.textScalerOf(context).scale(14) > 20;
@@ -713,7 +794,7 @@ class MarketCompanyCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Text(
-          shortPrice(company.priceUsd),
+          shortPrice(company.priceUsd, formats),
           style: const TextStyle(
             fontSize: 21,
             fontWeight: FontWeight.w700,
@@ -723,8 +804,8 @@ class MarketCompanyCard extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           change == null
-              ? 'Change unavailable'
-              : '${signedPercent(change)}  24h',
+              ? l10n.marketChangeUnavailable
+              : l10n.marketCardChange24h(signedPercent(change, formats)),
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
@@ -752,7 +833,7 @@ class MarketCompanyCard extends StatelessWidget {
                 style: tagStyle,
               ),
               Text(
-                'Tradeable',
+                l10n.marketTradeable,
                 key: ValueKey('market-tradeable-${company.assetId}'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -777,7 +858,7 @@ class MarketCompanyCard extends StatelessWidget {
           ),
           onPressed: onLongPress,
           child: Text(
-            followed ? 'Following' : '+ Follow',
+            followed ? l10n.marketFollowingButton : l10n.marketFollowButton,
             style: const TextStyle(fontSize: 12),
           ),
         ),
@@ -789,15 +870,22 @@ class MarketCompanyCard extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.standard,
         ),
-        child: const Text(
-          'Open',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        child: Text(
+          l10n.commonOpen,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         ),
       ),
     ];
     return Semantics(
-      label:
-          '${company.name}, ${company.symbol}, ${shortPrice(company.priceUsd)}, ${change == null ? 'change unavailable' : signedPercent(change)}${tradeable ? ', tradeable' : ''}',
+      label: l10n.marketCardLabel(
+        tradeable ? 'yes' : 'no',
+        company.name,
+        company.symbol,
+        shortPrice(company.priceUsd, formats),
+        change == null
+            ? l10n.marketChangeUnavailableSpoken
+            : signedPercent(change, formats),
+      ),
       child: Material(
         color: tint,
         shape: marketSquircle(24),
@@ -826,12 +914,25 @@ class MarketCompanyCard extends StatelessWidget {
                               price,
                             ],
                           )
-                        : Row(
-                            children: [
-                              Expanded(child: identity),
-                              const SizedBox(width: 10),
-                              price,
-                            ],
+                        : LayoutBuilder(
+                            builder: (context, constraints) => Row(
+                              children: [
+                                Expanded(child: identity),
+                                const SizedBox(width: 10),
+                                // A longer price ("US$ 1.234,56") shrinks to
+                                // fit instead of squeezing the name.
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: constraints.maxWidth * .45,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: price,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                   ),
                 ),
