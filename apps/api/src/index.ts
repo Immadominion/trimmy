@@ -24,6 +24,7 @@ import { readStockEstimates } from './stock-estimates.js';
 import { readXProfileLookup } from './x-profile-lookup.js';
 import {XProfileRequestBudget} from './x-profile-routes.js';
 import { readAccountContextResolver } from './account-context-route.js';
+import { tokenFirstLinkedIdentities } from './privy-verified-links.js';
 import { readSolanaStockHoldingsReader } from './stock-holdings.js';
 import { readStockHistory } from './stock-history.js';
 import { readRaydiumStockQuotes } from './raydium-stock-quotes.js';
@@ -53,7 +54,12 @@ const stockFacts = readStockFacts(process.env);
 const publicHolders = process.env['HOLDERS_SOLANA_RPC_URL'] ? new PublicTokenHolders(process.env['HOLDERS_SOLANA_RPC_URL']) : undefined;
 const preStocks = readPreStocks(process.env);
 const walletPossessionConfig = readWalletPossessionRuntimeConfig(process.env);
-const linkedIdentities = readAccountContextResolver(process.env);
+// A request signed in with an identity token carries its own linked accounts. The
+// Privy lookup, and the secret it needs, serve only requests that still send an
+// access token; without the secret, identity tokens alone are enough.
+const identityLookup = readAccountContextResolver(process.env);
+const linkedIdentities = identityLookup || process.env['PRIVY_VERIFICATION_KEY']
+  ? tokenFirstLinkedIdentities(identityLookup) : undefined;
 const practice = createPracticeRuntime(readPracticeRuntimeConfig(process.env));
 const walletPossession = createWalletPossessionRuntime(walletPossessionConfig, practice, linkedIdentities);
 const xProfileLookup = readXProfileLookup(process.env);

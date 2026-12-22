@@ -46,6 +46,8 @@ import type {RelationshipSafetyReadiness} from './relationship-safety-config.js'
 export interface PracticeRuntimeConfig {
   readonly appId: string;
   readonly verificationKey: string;
+  /** False when PRIVY_ACCESS_TOKENS is "refuse": only identity tokens sign a request in. */
+  readonly acceptAccessTokens: boolean;
   readonly database: PoolConfig;
   readonly browserOrigins: readonly string[];
   readonly guestSource: GuestCreationSourceConfig;
@@ -118,8 +120,11 @@ export function readPracticeRuntimeConfig(env: Readonly<Record<string, string | 
     if (!/^[a-zA-Z0-9_.-]{1,63}$/.test(database) || !/^[a-zA-Z0-9_.@-]{1,128}$/.test(user) ||
         !password || password.length > 512 || /[\x00-\x1f\x7f]/.test(password) ||
         !Number.isInteger(port) || port < 1 || port > 65535) invalid();
+    const accessTokens = env['PRIVY_ACCESS_TOKENS'];
+    if (accessTokens !== undefined && accessTokens !== '' && accessTokens !== 'accept' && accessTokens !== 'refuse') invalid();
     return Object.freeze({
       appId,
+      acceptAccessTokens: accessTokens !== 'refuse',
       browserOrigins,
       guestSource,
       relationshipModerationRole,
@@ -165,7 +170,8 @@ export interface PracticeRuntime {
 export function createPracticeRuntime(config: PracticeRuntimeConfig | null): PracticeRuntime {
   if (!config) return {options: {}, close: async () => {}};
   // Validate the public verification key before creating a pool.
-  const verifier = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey});
+  const verifier = new PrivyPracticeIdentityVerifier({appId: config.appId, verificationKey: config.verificationKey,
+    acceptAccessTokens: config.acceptAccessTokens});
   const pool = new Pool(config.database);
   pool.on('error', () => { process.stderr.write('Practice database connection failed.\n'); });
   const accounts = new PostgresPracticeAccounts(pool);

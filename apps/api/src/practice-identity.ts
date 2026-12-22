@@ -1,3 +1,5 @@
+import { carryVerifiedLinks } from './verified-identity-links.js';
+
 /** A server-verified provider identity, never a body/header-selected user UUID. */
 export interface PracticeIdentity {
   readonly provider: 'privy';
@@ -75,7 +77,8 @@ export function parsePracticeIdentity(input: unknown): PracticeIdentity {
     const subject = values['subject'];
     if (values['provider'] !== 'privy' || !isPracticeAppId(appId) ||
         typeof subject !== 'string' || /^did:privy:[A-Za-z0-9]{1,128}$/.exec(subject)?.[0] !== subject) invalid();
-    return Object.freeze({provider: 'privy', appId, subject});
+    // Linked accounts an identity token verified stay with the identity they belong to.
+    return carryVerifiedLinks(input, Object.freeze({provider: 'privy' as const, appId, subject}));
   } catch {
     return invalid();
   }
