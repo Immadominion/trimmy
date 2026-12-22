@@ -199,20 +199,6 @@ void main() {
       ),
     );
   });
-  // The launcher's front layer: the violet icon without its background, which
-  // android/app/src/main/res/drawable/ic_launcher_background.xml draws.
-  testWidgets('launcher', (tester) async {
-    await loadKit(tester, props);
-    await renderPng(
-      tester,
-      const Size(512, 512),
-      '$out/icon-mark.png',
-      const StoreIcon(
-        colors: [Color(0x008D6BFF), Color(0x004A27D9)],
-        lift: .62,
-      ),
-    );
-  });
   testWidgets('previews', (tester) async {
     await loadKit(tester, [...props, ...availableShots]);
     for (var i = 0; i < panels; i++) {
