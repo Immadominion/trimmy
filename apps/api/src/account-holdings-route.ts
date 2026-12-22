@@ -9,6 +9,7 @@ import {PracticeAuthenticationUnavailable} from './practice-session-routes.js';
 import type {ExistingPracticeAccountAuthentication} from './practice-session-routes.js';
 import {
   PrivyLinkedIdentityError,
+  isLinkedIdentityProvider,
 } from './privy-linked-identities.js';
 import type {
   PrivyLinkedIdentityErrorCode,
@@ -260,7 +261,7 @@ function positiveUnixSeconds(value: unknown): value is number {
 
 function linkedWallet(value: unknown, expectedSubject: string): string {
   const resolution = plainRecord(value);
-  if (!resolution || ownData(resolution, 'provider') !== 'privy' ||
+  if (!resolution || !isLinkedIdentityProvider(ownData(resolution, 'provider')) ||
       ownData(resolution, 'subject') !== expectedSubject) {
     throw new PrivyLinkedIdentityError('PRIVY_USER_RESPONSE_INVALID');
   }

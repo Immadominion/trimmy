@@ -1,8 +1,11 @@
 import { carryVerifiedLinks } from './verified-identity-links.js';
 
-/** A server-verified provider identity, never a body/header-selected user UUID. */
+/** Who vouched for the user: the sign-in provider, or a wallet's own signature. */
+export type PracticeIdentityProvider = 'privy' | 'wallet';
+
+/** A server-verified identity, never a body/header-selected user UUID. */
 export interface PracticeIdentity {
-  readonly provider: 'privy';
+  readonly provider: PracticeIdentityProvider;
   readonly appId: string;
   readonly subject: string;
 }
@@ -39,11 +42,17 @@ export function isPracticeAppId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.exec(value)?.[0] === value;
 }
 
-/** A bounded compact JWT only. No cookies, query fallback, arrays or trimming. */
+/** The opaque credential of a wallet sign-in session (wallet-sign-in.ts). */
+export function isWalletSessionCredential(token: unknown): token is string {
+  return typeof token === 'string' && /^tw1_[A-Za-z0-9_-]{43}$/.exec(token)?.[0] === token;
+}
+
+/** A bounded compact JWT or a wallet session credential. No cookies, query fallback, arrays or trimming. */
 export function parsePracticeBearerToken(header: unknown): string | null {
   if (typeof header !== 'string' || header.length > MAX_PRACTICE_BEARER_HEADER_LENGTH) return null;
   const match = /^Bearer (.+)$/i.exec(header);
-  return match?.[0] === header && match[1] && isPracticeAccessToken(match[1]) ? match[1] : null;
+  return match?.[0] === header && match[1] &&
+    (isPracticeAccessToken(match[1]) || isWalletSessionCredential(match[1])) ? match[1] : null;
 }
 
 export function isPracticeAccessToken(token: unknown): token is string {
@@ -53,6 +62,11 @@ export function isPracticeAccessToken(token: unknown): token is string {
 function invalid(): never {
   throw new PracticeIdentityError('PRACTICE_IDENTITY_INVALID', 'Verified practice identity is invalid.');
 }
+
+const SUBJECTS: Readonly<Record<PracticeIdentityProvider, RegExp>> = Object.freeze({
+  privy: /^did:privy:[A-Za-z0-9]{1,128}$/,
+  wallet: /^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/,
+});
 
 /**
  * Privy documents opaque did:privy: identifiers with alphanumeric suffixes.
@@ -75,10 +89,11 @@ export function parsePracticeIdentity(input: unknown): PracticeIdentity {
     }
     const appId = values['appId'];
     const subject = values['subject'];
-    if (values['provider'] !== 'privy' || !isPracticeAppId(appId) ||
-        typeof subject !== 'string' || /^did:privy:[A-Za-z0-9]{1,128}$/.exec(subject)?.[0] !== subject) invalid();
+    const provider = values['provider'];
+    if (provider !== 'privy' && provider !== 'wallet' || !isPracticeAppId(appId) ||
+        typeof subject !== 'string' || SUBJECTS[provider].exec(subject)?.[0] !== subject) invalid();
     // Linked accounts an identity token verified stay with the identity they belong to.
-    return carryVerifiedLinks(input, Object.freeze({provider: 'privy' as const, appId, subject}));
+    return carryVerifiedLinks(input, Object.freeze({provider, appId, subject}));
   } catch {
     return invalid();
   }

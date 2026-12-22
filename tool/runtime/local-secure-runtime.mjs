@@ -56,6 +56,7 @@ export const MIGRATIONS = Object.freeze([
   '0038_reminder_preferences',
   '0039_product_events',
   '0040_push_language',
+  '0041_wallet_sign_in',
 ]);
 export const OWNER_ROLE = 'trimmy_runtime_owner';
 export const RUNTIME_ROLE = 'trimmy_practice_runtime';
@@ -781,6 +782,7 @@ export function runtimeGrants(role = RUNTIME_ROLE) {
     `GRANT EXECUTE ON FUNCTION trimmy.live_order_history(uuid,integer,timestamptz,uuid) TO ${role}`,
     `GRANT EXECUTE ON FUNCTION trimmy.live_order_record_fill(uuid,uuid,text,text) TO ${role}`,
     `GRANT EXECUTE ON FUNCTION trimmy.practice_find_account(text, text), trimmy.practice_provision_account(text, text) TO ${role}`,
+    `GRANT EXECUTE ON FUNCTION trimmy.wallet_session_open(text,text,text,text), trimmy.wallet_session_find(text), trimmy.wallet_session_close(text) TO ${role}`,
     `GRANT EXECUTE ON FUNCTION trimmy.guest_take_creation_attempt(text), trimmy.guest_create_session(text, bigint, text, text, uuid, text), trimmy.guest_authorize(text, text), trimmy.guest_refresh_session(text), trimmy.guest_claim_session(text, text, text, uuid) TO ${role}`,
     `GRANT EXECUTE ON FUNCTION trimmy.product_profile_get(uuid), trimmy.product_profile_has_confirmed_paper_trade(uuid), trimmy.product_profile_put(uuid, uuid, text, bigint, text, text, text, text, text, text), trimmy.product_launch_advance(uuid, uuid, text, bigint, text, uuid) TO ${role}`,
     // Career state is reachable only through definer functions. The serving

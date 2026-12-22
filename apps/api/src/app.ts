@@ -51,6 +51,8 @@ import { accountHoldingsEnabled, registerAccountHoldingsRoute } from './account-
 import type { AccountHoldingsAdapters } from './account-holdings-route.js';
 import { WALLET_CHALLENGE_ROUTE, WALLET_POSSESSION_ROUTE, registerWalletPossessionRoutes, walletPossessionEnabled } from './wallet-possession-route.js';
 import type { WalletPossessionAdapters } from './wallet-possession-route.js';
+import { WALLET_SIGN_IN_ROUTES, registerWalletSignInRoutes } from './wallet-sign-in.js';
+import type { WalletSignInAdapters } from './wallet-sign-in.js';
 import { registerStockHistoryRoute } from './stock-history-route.js';
 import type { StockHistory } from './stock-history.js';
 import { registerRaydiumStockQuoteRoute } from './raydium-stock-quote-route.js';
@@ -98,6 +100,8 @@ export interface ApiOptions {
   readonly logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'fatal' | 'silent';
   readonly practice?: PracticeSyncAdapters;
   readonly practiceSessions?: PracticeSessionAdapters;
+  /** Signing in with a wallet of one's own, without the sign-in provider. */
+  readonly walletSignIn?: WalletSignInAdapters;
   readonly watchlist?: WatchlistAdapters;
   /** The real list of looked-up assets, stored separately from the sample one. */
   readonly following?: WatchlistAdapters;
@@ -230,6 +234,9 @@ export function buildApp(options: ApiOptions = {}): FastifyInstance {
     // Closing an account changes only account status and cancels the offers it
     // sent. It moves no money.
     const closureWrite = request.method === 'POST' && request.routeOptions.url === ACCOUNT_CLOSURE_ROUTE;
+    // Opens or closes a session for a wallet that signed a message. A session cannot
+    // sign: orders and transfers still need the wallet itself.
+    const walletSignInWrite = request.method === 'POST' && WALLET_SIGN_IN_ROUTES.includes(request.routeOptions.url ?? '');
     // These writes change only the simulated paper ledger. Neither route can
     // receive a wallet, transaction or live-money execution mode.
     const paperWrite = request.method === 'POST' &&
@@ -273,7 +280,7 @@ export function buildApp(options: ApiOptions = {}): FastifyInstance {
         request.routeOptions.url === SOCIAL_REASON_REPORTS_ROUTE)) ||
       (request.method === 'PUT' && request.routeOptions.url === SOCIAL_BLOCK_ROUTE);
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !practiceWrite && !practiceSession && !watchlistWrite &&
-        !followingWrite && !walletPossessionWrite && !invitationWrite && !closureWrite && !paperWrite && !guestWrite &&
+        !followingWrite && !walletPossessionWrite && !walletSignInWrite && !invitationWrite && !closureWrite && !paperWrite && !guestWrite &&
         !pushWrite && !reminderWrite && !eventsWrite && !onrampWrite && !liveWrite && !workdayWrite && !dailyDeskWrite && !communityWrite && !productProfileWrite && !careerWrite && !careerReasonSharingWrite && !socialRelationshipWrite) {
       return reply.code(503).send(safeError('FINANCIAL_OPERATIONS_DISABLED', 'Live operations are unavailable in this foundation build.', request.id));
     }
@@ -398,6 +405,7 @@ export function buildApp(options: ApiOptions = {}): FastifyInstance {
   registerOnrampRoutes(app, options.onramp);
   registerAccountHoldingsRoute(app, options.accountHoldings);
   registerWalletPossessionRoutes(app, options.walletPossession);
+  registerWalletSignInRoutes(app, options.walletSignIn);
   registerStockHistoryRoute(app, options.stockHistory);
   registerRaydiumStockQuoteRoute(app, options.raydiumStockQuotes ? {quotes: options.raydiumStockQuotes} : {});
   registerPreStocksRoute(app, options.preStocks);
