@@ -8,7 +8,9 @@ import {StockTokenDirectory, withCatalogSnapshot} from './stock-token-directory.
 import {jupiterSharePrices} from './stock-share-prices.js';
 import {JupiterTokenPrices} from './stock-token-prices.js';
 import {readOpsAlerts} from './ops-alerts.js';
+import {readTradingFee} from './trading-fee.js';
 import {WalletTransfers} from './wallet-transfers.js';
+import {readWalletFundingConfig} from './wallet-funding-config.js';
 import {readCrossmintOnramp} from './crossmint-onramp.js';
 import {PublicTokenHolders} from './public-token-holders.js';
 import { buildApp } from './app.js';
@@ -40,6 +42,7 @@ const levels = ['debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 type LogLevel = typeof levels[number];
 if (!levels.includes(rawLogLevel as LogLevel)) throw new Error('LOG_LEVEL is not supported.');
 const relationshipSafetyEnabled = readRelationshipSafetyEnabled(process.env);
+const walletFundingConfig = readWalletFundingConfig(process.env);
 
 // One reader owns the provider pace across SOL/USDC and pinned stock estimates.
 const jupiterQuoteReader = readJupiterQuoteReader(process.env);
@@ -112,6 +115,8 @@ const marketStates = liveRpc ? new StockMarketStates({ondo: new OndoMarketStatus
   pauses: new StockMintPauseReader({rpcUrl: liveRpc}), mints: () => stockTradingAssets().map(asset => asset.mint)}) : undefined;
 // Trusted per-share prices: the order price check and holdings values share them.
 const tokenPrices = new JupiterTokenPrices(process.env['JUPITER_API_KEY'] ? {apiKey: process.env['JUPITER_API_KEY']} : {});
+// Trimmy's own fee on real orders, when a Jupiter referral account is configured.
+const tradingFee = readTradingFee(process.env);
 const liveStocks = liveRpc &&
     practice.liveOrderStore && practice.authenticateContext && linkedIdentities
   ? {authenticate: practice.authenticateContext, identities: linkedIdentities,
@@ -119,14 +124,16 @@ const liveStocks = liveRpc &&
       ...(marketStates ? {marketStates} : {}),
       ...(tokenDirectory ? {directory: tokenDirectory} : {}),
       service: new LiveStockOrders({rpcUrl: liveRpc, store: practice.liveOrderStore, prices: tokenPrices, ...(alerts ? {alerts} : {}),
+        ...(tradingFee ? {fee: tradingFee} : {}),
         ...(marketStates ? {marketStates} : {}),
         ...(tokenDirectory ? {directory: tokenDirectory} : {}),
         ...(process.env['JUPITER_API_KEY'] ? {apiKey: process.env['JUPITER_API_KEY']} : {})})}
   : undefined;
 // Sending money out of the user's wallet, under the same live switch as trading.
-const walletTransfers = liveRpc && practice.authenticateContext && linkedIdentities
+const walletTransfers = liveRpc && practice.walletTransferStore && practice.authenticateContext && linkedIdentities
   ? {authenticate: practice.authenticateContext, identities: linkedIdentities,
-      executionEnabled: process.env['TRIMMY_LIVE_STOCKS'] === 'solana_mainnet', service: new WalletTransfers({rpcUrl: liveRpc})}
+      executionEnabled: process.env['TRIMMY_LIVE_STOCKS'] === 'solana_mainnet', fundingEnabled: walletFundingConfig.enabled,
+      service: new WalletTransfers({rpcUrl: liveRpc, store: practice.walletTransferStore, ...(walletFundingConfig.reviewKey ? {key: walletFundingConfig.reviewKey} : {})})}
   : undefined;
 const paperAuthenticate = practice.authenticate && practice.guestSessionRepository
   ? createGuestPaperAuthenticator(practice.authenticate, practice.guestSessionRepository) : practice.authenticate;

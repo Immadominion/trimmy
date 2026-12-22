@@ -108,6 +108,9 @@ void main() {
       await tester.tap(find.byTooltip('Skip first trade'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('first-trade-skip-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(
         find.byKey(const ValueKey('startup-sign-in-gate')),
         findsOneWidget,
@@ -226,7 +229,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('Pick a company.'), findsOneWidget);
-    expect(find.text('Select price'), findsOneWidget);
+    expect(find.text('Choose an amount'), findsOneWidget);
     expect(find.textContaining('paper desk is unavailable'), findsOneWidget);
     expect(find.textContaining("Here's 10,000 paper"), findsNothing);
     expect(find.byKey(const ValueKey('cast-portrait-sal')), findsNothing);

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trimmy/l10n/l10n.dart';
 import 'package:trimmy/product/notifications/trade_push.dart';
 
 class Device implements TradePushDevice {
@@ -147,11 +148,76 @@ void main() {
       );
     },
   );
+  test(
+    'the app registers its language for trade alerts, and an older API is asked again without it',
+    () async {
+      Future<List<Map<String, dynamic>>> register({
+        required bool oldApi,
+      }) async {
+        final bodies = <Map<String, dynamic>>[];
+        final french = TradePushController(
+          preferences: preferences,
+          origin: Uri.parse('https://api.example'),
+          identity: () => identity,
+          device: device,
+          onOpen: () {},
+          onForeground: () {},
+          language: () => 'fr',
+          client: MockClient((request) async {
+            if (request.method == 'GET') {
+              return http.Response(
+                jsonEncode({
+                  'tradePush': true,
+                  'platforms': ['android'],
+                }),
+                200,
+              );
+            }
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            bodies.add(body);
+            if (oldApi && body.containsKey('language')) {
+              return http.Response('{"code":"INVALID_REQUEST"}', 400);
+            }
+            return http.Response('{"enabled":true}', 200);
+          }),
+        );
+        french.bind();
+        await french.refresh();
+        await french.setEnabled(true);
+        await french.refresh();
+        expect(french.enabled, isTrue);
+        french.dispose();
+        return bodies;
+      }
+
+      final current = await register(oldApi: false);
+      expect(current.first, {
+        'token': 'a' * 24,
+        'platform': 'android',
+        'language': 'fr',
+      });
+      final older = await register(oldApi: true);
+      expect(older.take(2).toList(), [
+        {'token': 'a' * 24, 'platform': 'android', 'language': 'fr'},
+        {'token': 'a' * 24, 'platform': 'android'},
+      ]);
+      expect(
+        older.skip(2).every((body) => !body.containsKey('language')),
+        isTrue,
+        reason: 'after one refusal the field is not sent again',
+      );
+    },
+  );
+
   test('permission denial does not register or claim success', () async {
     device.nextToken = null;
     await controller.setEnabled(true);
     expect(controller.enabled, false);
-    expect(controller.error, contains('device settings'));
+    expect(controller.error, TradePushIssue.notificationsOff);
+    expect(
+      controller.error!.message(englishLocalizations),
+      'Notifications are off in device settings.',
+    );
     expect(requests.where((r) => r.method == 'PUT'), isEmpty);
   });
   test(
@@ -268,7 +334,7 @@ void main() {
         true,
         reason: 'Do not claim successful opt-out',
       );
-      expect(controller.error, contains('Couldn’t turn off'));
+      expect(controller.error, TradePushIssue.turnOffFailed);
       expect(preferences.getBool('trimmy.tradePush.v1.owner'), false);
       final priorPuts = requests.where((r) => r.method == 'PUT').length;
       serverDown = false;

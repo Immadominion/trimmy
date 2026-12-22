@@ -99,10 +99,16 @@ const methodsByRoute: Readonly<Record<string, readonly string[]>> = Object.freez
   '/v1/wallet/transfers/preview': Object.freeze(['POST']),
   '/v1/wallet/transfers/execute': Object.freeze(['POST']),
   '/v1/wallet/transfers/status': Object.freeze(['GET']),
+  '/v1/wallet/funding/capabilities': Object.freeze(['GET']),
+  '/v1/wallet/funding/preview': Object.freeze(['POST']),
+  '/v1/wallet/funding/status': Object.freeze(['POST']),
   '/v1/account/paper/portfolio': Object.freeze(['GET']),
   '/v1/account/paper/orders/preview': Object.freeze(['POST']),
   '/v1/account/paper/orders/commit': Object.freeze(['POST']),
   '/v1/account/paper/reset': Object.freeze(['POST']),
+  // First-party usage events from the web app, and tying a browser to its desk.
+  '/v1/events': Object.freeze(['POST']),
+  '/v1/events/link': Object.freeze(['POST']),
 });
 const allowedHeaders = new Set(['authorization', 'content-type', 'x-trimmy-guest']);
 
@@ -173,11 +179,17 @@ export function registerBrowserOrigins(app: FastifyInstance, input: readonly str
       request.raw.url?.split('?')[0] === route;
     const communityFollowRoute = route === '/v1/community/following/:socialId' &&
       /^\/v1\/community\/following\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(request.raw.url ?? '');
+    // Workdays and desk stories take exactly one query: `?lang=` with a language the API serves.
+    const workdayLanguageRoute = route !== undefined &&
+      ['/v1/career/workdays', '/v1/career/workdays/step', '/v1/career/workdays/draft',
+        '/v1/career/daily-desk', '/v1/career/daily-desk/complete'].includes(route) &&
+      request.raw.url === `${route}?${(request.raw.url ?? '').split('?')[1] ?? ''}` &&
+      /^lang=(en|es|pt|fr)$/.test((request.raw.url ?? '').split('?')[1] ?? '');
     const blockRoute = route === '/v1/social/blocks/:socialId' &&
       /^\/v1\/social\/blocks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(request.raw.url ?? '');
     const tradeStatusRoute = route === '/v1/trading/order/:id' &&
       /^\/v1\/trading\/order\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(request.raw.url ?? '');
-    if (!methods || (request.raw.url !== route && !queryRoute && !communityFollowRoute && !tradeStatusRoute && !blockRoute) ||
+    if (!methods || (request.raw.url !== route && !queryRoute && !communityFollowRoute && !tradeStatusRoute && !blockRoute && !workdayLanguageRoute) ||
         (route === '/v1/trading/order/:id' && !tradeStatusRoute) || (route === '/v1/social/blocks/:socialId' && !blockRoute) ||
         typeof method !== 'string' || !methods.includes(method) ||
         headers === undefined || (headers.includes('x-trimmy-guest') && route !== '/v1/guest/claim') ||

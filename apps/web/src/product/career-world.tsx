@@ -1,6 +1,8 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties} from 'react';
-import {Loading, art} from './ui';
+import {Loading, art, scrollBehavior} from './ui';
+import {opensWhen} from './workday-schedule';
+import {useT} from '../i18n/react';
 
 export interface CareerWorldAssignment {
   readonly id: string;
@@ -12,14 +14,21 @@ export interface CareerWorldAssignment {
   readonly district: string;
   readonly completedAt: string | null;
   readonly step?: number;
+  /** Set on the next assignment while it waits for its weekday. */
+  readonly opensAt?: string;
 }
 export interface CareerWorldProps {
   readonly assignments: readonly CareerWorldAssignment[] | null;
+  /** The next assignment, when it has not opened yet. It follows the filed days on the street. */
+  readonly upcoming?: {readonly id: string; readonly ordinal: number; readonly title: string; readonly speaker: string;
+    readonly art: string; readonly district: string; readonly opensAt: string} | null;
   readonly loading?: boolean;
   readonly error?: string | null;
   readonly motion?: boolean;
   readonly onOpen: (id: string) => void;
   readonly onRetry?: () => void;
+  /** Counts taps on the Career tab while it is open; each goes back to today. */
+  readonly top?: number;
 }
 
 /** Existing generated mobile scenery; unknown server art never becomes an arbitrary URL. */
@@ -44,6 +53,13 @@ function streetPath(width: number, rowHeight: number, count: number): string {
   }
   return path;
 }
+/** Where the street opens: today's day, a little below the top. */
+function today(list: HTMLElement): number {
+  const firstRow = list.querySelector<HTMLElement>('.career-world-row');
+  const active = list.querySelector<HTMLElement>('[data-current="true"]');
+  return Math.max(0, (active?.offsetTop ?? 0) - (firstRow?.offsetTop ?? 0) - 24);
+}
+
 function Seal() {
   return <svg className="career-world-seal" viewBox="0 0 48 48" aria-hidden="true"><path d="m24 2 5 4 6-.5 2.5 5.5 5.5 2.5-.5 6 4 4.5-4 5 .5 6-5.5 2.5-2.5 5.5-6-.5-5 4-4.5-4-6 .5-2.5-5.5L5 35l.5-6L2 24l3.5-4.5L5 13.5l5.5-2.5L13 5.5l6 .5Z" fill="#2c956c"/><path d="m15 24 6 6 12-13" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 }
@@ -51,13 +67,17 @@ function Lock() {
   return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5.5" y="10" width="13" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></svg>;
 }
 
-export function CareerWorld({assignments, loading = false, error = null, motion = true, onOpen, onRetry}: CareerWorldProps) {
+export function CareerWorld({assignments: listed, upcoming = null, loading = false, error = null, motion = true, onOpen, onRetry, top = 0}: CareerWorldProps) {
+  const assignments = useMemo(() => listed && upcoming
+    ? [...listed, {...upcoming, brief: '', completedAt: null, step: 0}] as readonly CareerWorldAssignment[] : listed, [listed, upcoming]);
   const viewport = useRef<HTMLDivElement>(null), canvas = useRef<HTMLOListElement>(null);
   const positioned = useRef(false);
   const [geometry, setGeometry] = useState({width: 400, rowHeight: 300});
   const [futureCount, setFutureCount] = useState(10);
   const [pageVisible, setPageVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
-  const current = assignments?.find(item => !item.completedAt);
+  const tr = useT();
+  const current = assignments?.find(item => !item.completedAt && !item.opensAt);
+  const focus = current ?? assignments?.find(item => item.opensAt);
   const count = (assignments?.length ?? 0) + futureCount;
   const path = useMemo(() => streetPath(geometry.width, geometry.rowHeight, count), [geometry, count]);
 
@@ -74,8 +94,7 @@ export function CareerWorld({assignments, loading = false, error = null, motion 
       const width = list.getBoundingClientRect().width, rowHeight = firstRow?.getBoundingClientRect().height ?? 0;
       if (width > 0 && rowHeight > 0) setGeometry(prior => prior.width === width && prior.rowHeight === rowHeight ? prior : {width, rowHeight});
       if (!positioned.current && width > 0) {
-        const active = list.querySelector<HTMLElement>('[data-current="true"]');
-        scroll.scrollTop = Math.max(0, (active?.offsetTop ?? 0) - (firstRow?.offsetTop ?? 0) - 24);
+        scroll.scrollTop = today(list);
         positioned.current = true;
       }
     };
@@ -85,13 +104,19 @@ export function CareerWorld({assignments, loading = false, error = null, motion 
     return () => observer.disconnect();
   }, [assignments?.length]);
 
-  if (!assignments?.length) return <section className="career-world-empty" aria-label="Your career path">{loading
-    ? <Loading>Opening your assignments…</Loading>
-    : <><img src={careerSceneryUrl('exchange')} alt="" width="160" height="160"/><p>{error ?? 'Your assignments couldn’t load.'}</p>{onRetry && <button className="text-button" onClick={onRetry}>Try again</button>}</>}</section>;
+  // A tap on the open Career tab goes back to today, as on mobile.
+  useEffect(() => {
+    const list = canvas.current;
+    if (top && list) viewport.current?.scrollTo?.({top: today(list), behavior: scrollBehavior(motion)});
+  }, [top]);
+
+  if (!assignments?.length) return <section className="career-world-empty" aria-label={tr('career.world.label')}>{loading
+    ? <Loading>{tr('career.assignments.loading')}</Loading>
+    : <><img src={careerSceneryUrl('exchange')} alt="" width="160" height="160"/><p>{error ?? tr('career.assignments.loadFailed')}</p>{onRetry && <button className="text-button" onClick={onRetry}>{tr('common.tryAgain')}</button>}</>}</section>;
 
   return <div className="career-world" data-motion={motion && pageVisible ? 'on' : 'off'}>
-    {error && <div className="career-world-error" role="status"><span>{error}</span>{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}</div>}
-    <div className="career-world-scroll" role="region" aria-label="Your career path" tabIndex={0} ref={viewport}
+    {error && <div className="career-world-error" role="status"><span>{error}</span>{onRetry && <button className="text-button" onClick={onRetry}>{tr('career.retry')}</button>}</div>}
+    <div className="career-world-scroll" role="region" aria-label={tr('career.world.label')} tabIndex={0} ref={viewport}
       onScroll={event => {
         const element = event.currentTarget;
         if (element.scrollHeight > element.clientHeight && element.scrollHeight - element.clientHeight - element.scrollTop < 600)
@@ -102,25 +127,28 @@ export function CareerWorld({assignments, loading = false, error = null, motion 
         {Array.from({length: count}, (_, index) => {
           const assignment = assignments[index];
           const done = !!assignment?.completedAt, active = !!assignment && assignment.id === current?.id;
+          const waiting = assignment?.opensAt ? opensWhen(assignment.opensAt) : null;
           const x = nodeX(index, geometry.width), artSize = Math.min(178, geometry.width * .41);
           const sceneryLeft = x < geometry.width / 2 ? geometry.width - artSize - 12 : 12;
           const titleLeft = Math.max(12, Math.min(geometry.width - 202, x - 95));
           const style = {'--world-node-x': `${x}px`, '--world-label-left': `${titleLeft}px`,
             '--world-art-left': `${sceneryLeft}px`, '--world-art-size': `${artSize}px`} as CSSProperties;
           const scenery = assignment?.art ?? careerScenery[index % careerScenery.length]!;
-          const label = assignment ? `Day ${assignment.ordinal}, ${assignment.title}, ${done ? 'filed' : active ? 'current assignment' : 'locked'}` : 'Coming later';
+          const named = assignment ? {day: assignment.ordinal, title: assignment.title} : null;
+          const label = named ? done ? tr('career.world.nodeFiled', named) : active ? tr('career.world.nodeCurrent', named)
+            : waiting ? tr('career.world.nodeOpens', {...named, ...waiting}) : tr('career.world.nodeLocked', named) : tr('career.world.comingLater');
           const nodeContents = done ? <Seal/> : active ? assignment!.ordinal : assignment ? <Lock/> : <span aria-hidden="true">···</span>;
           return <li className={`career-world-row${active ? ' current' : ''}${done ? ' filed' : ''}${!assignment ? ' future' : ''}`}
-            key={assignment?.id ?? `future-${index}`} data-current={active ? 'true' : undefined} data-assignment-id={assignment?.id} style={style}>
-            {(index % 5 === 0) && <p className="career-world-district">{assignment?.district ?? (index === assignments.length ? 'Beyond the first month' : 'The city keeps growing')}</p>}
+            key={assignment?.id ?? `future-${index}`} data-current={assignment && assignment.id === focus?.id ? 'true' : undefined} data-assignment-id={assignment?.id} style={style}>
+            {(index % 5 === 0) && <p className="career-world-district">{assignment?.district ?? (index === assignments.length ? tr('career.world.beyondFirstMonth') : tr('career.world.cityGrows'))}</p>}
             <img className="career-world-scenery" src={careerSceneryUrl(scenery)} width="178" height="178" loading="lazy" decoding="async" alt=""/>
             {index % 2 === 0 && <img className="career-world-small-scenery" src={careerSceneryUrl(careerScenery[(index * 7 + 3) % careerScenery.length]!)} width="64" height="64" loading="lazy" decoding="async" alt=""/>}
             {assignment && !active && !done ? <details className="career-world-locked">
-              <summary className="career-world-node" aria-label={`${label}. Preview assignment.`}>{nodeContents}</summary>
-              <div className="career-world-preview"><strong>{assignment.title}</strong><p>{assignment.brief}</p><small>Complete day {assignment.ordinal - 1} to open this desk.</small></div>
+              <summary className="career-world-node" aria-label={tr('career.world.previewLabel', {label})}>{nodeContents}</summary>
+              <div className="career-world-preview"><strong>{assignment.title}</strong>{assignment.brief && <p>{assignment.brief}</p>}<small>{waiting ? tr('career.world.opensPreview', waiting) : tr('career.world.completeEarlier', {day: assignment.ordinal - 1})}</small></div>
             </details> : assignment ? <button className="career-world-node" type="button" aria-label={label} aria-current={active ? 'step' : undefined} onClick={() => onOpen(assignment.id)}>{nodeContents}</button>
               : <div className="career-world-node" aria-label={label}>{nodeContents}</div>}
-            <div className="career-world-label">{active && <span className="career-world-current-label">{(assignment?.step ?? 0) > 0 ? 'Continue' : 'Start here'}</span>}<strong>{assignment?.title ?? 'Coming later'}</strong>{done && <span className="career-world-filed-label">Filed</span>}</div>
+            <div className="career-world-label">{active && <span className="career-world-current-label">{(assignment?.step ?? 0) > 0 ? tr('career.world.continue') : tr('career.world.startHere')}</span>}{waiting && <span className="career-world-current-label">{tr('career.world.opens', waiting)}</span>}<strong>{assignment?.title ?? tr('career.world.comingLater')}</strong>{done && <span className="career-world-filed-label">{tr('career.world.filed')}</span>}</div>
           </li>;
         })}
       </ol>

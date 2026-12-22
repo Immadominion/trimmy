@@ -1,5 +1,8 @@
+import '../notifications/reminder_preferences.dart';
+export '../notifications/reminder_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../l10n/l10n.dart';
 import '../../ui_review/review_feedback.dart';
 import '../../ui_review/review_trade_ticket.dart';
 import '../design/product_motion_icon.dart';
@@ -8,53 +11,12 @@ import '../design/product_theme.dart';
 import '../market/market_craft.dart';
 import '../notifications/notification_permission.dart';
 import 'onboarding_models.dart';
+import '../analytics/product_events.dart'
+    show PermissionOutcome, ProductEvent, ReminderFrequency;
+import '../analytics/usage_scope.dart';
 
-enum ReminderPreference {
-  daily('Once a day', 'Around 7 PM, your time.'),
-  occasional('A few times a week', 'Mon, Wed and Fri, around 7 PM.'),
-  off('Keep it quiet', 'I’ll come back on my own.');
-
-  const ReminderPreference(this.label, this.caption);
-  final String label, caption;
-}
-
-class ReminderPreferences {
-  static String _key(String principal) => 'trimmy.reminders.v1.$principal';
-  static ReminderPreference? read(
-    SharedPreferences preferences,
-    String principal,
-  ) {
-    final value = preferences.getString(_key(principal));
-    for (final item in ReminderPreference.values) {
-      if (item.name == value) return item;
-    }
-    return null;
-  }
-
-  static Future<void> save(
-    SharedPreferences preferences,
-    String principal,
-    ReminderPreference value,
-    OnboardingNotificationStatus permission,
-  ) async {
-    if (!await preferences.setString(_key(principal), value.name) ||
-        !await preferences.setString(
-          '${_key(principal)}.permission',
-          permission.name,
-        )) {
-      throw StateError('REMINDER_PREFERENCE_NOT_SAVED');
-    }
-  }
-
-  /// Reconciles the active profile without displaying an OS permission prompt.
-  /// A previous denial may have been changed in system Settings since saving.
-  static Future<bool> sync(SharedPreferences preferences, String? principal) =>
-      ProductNotificationPermission.setReminder(
-        principal == null
-            ? ReminderPreference.off.name
-            : (read(preferences, principal) ?? ReminderPreference.off).name,
-      );
-}
+/// What went wrong on the celebration or next-move step.
+enum _FollowupError { notSaved, continueFailed }
 
 /// Optional preferences never submit another order. The final callback commits
 /// the existing server-verified introduction checkpoint before opening Home.
@@ -71,6 +33,7 @@ class FirstStockFollowup extends StatefulWidget {
     this.amount,
     this.initialStep = 0,
     this.onCelebrationContinue,
+    this.syncPreferences,
     this.orderId,
   });
   final SharedPreferences preferences;
@@ -79,6 +42,7 @@ class FirstStockFollowup extends StatefulWidget {
   final int initialStep;
   final Future<void> Function(bool addMoney) onFinish;
   final Future<void> Function()? onCelebrationContinue;
+  final Future<void> Function()? syncPreferences;
 
   static String stepKey(String principal) =>
       'trimmy.first-stock-setup.v1.$principal';
@@ -117,7 +81,7 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                   : widget.initialStep))
           .clamp(0, 2);
   bool _busy = false;
-  String? _error;
+  _FollowupError? _error;
 
   @override
   void initState() {
@@ -146,7 +110,7 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
       }
       if (mounted) setState(() => _step = next);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Couldn’t save that. Try again.');
+      if (mounted) setState(() => _error = _FollowupError.notSaved);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,7 +126,7 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
       await widget.onFinish(money);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Your trade is safe. Try continuing again.');
+        setState(() => _error = _FollowupError.continueFailed);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -176,9 +140,12 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
         preferences: widget.preferences,
         principal: widget.principal,
         onDone: _next,
+        syncPreferences: widget.syncPreferences,
       );
     }
     final theme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
+    final formats = context.formats;
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -195,7 +162,7 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                   child: Padding(
                     padding: const EdgeInsets.only(left: 12, top: 6),
                     child: IconButton(
-                      tooltip: 'Keep using free money',
+                      tooltip: l10n.firstTradeKeepFreeMoney,
                       onPressed: _busy ? null : () => _finish(false),
                       icon: const Icon(Icons.close_rounded),
                     ),
@@ -216,13 +183,13 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                       ),
                       const SizedBox(height: 24),
                       Text(
-                        'You’ve placed your first order!',
+                        l10n.firstTradeOrderPlaced,
                         textAlign: TextAlign.center,
                         style: theme.headlineLarge,
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'Now let’s create your trader profile.',
+                        l10n.firstTradeCreateProfile,
                         textAlign: TextAlign.center,
                         style: theme.bodyLarge,
                       ),
@@ -250,20 +217,25 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                             ),
                             const SizedBox(height: 24),
                             Text(
-                              '${widget.shares} shares',
+                              l10n.firstTradeSharesCount(
+                                _shareCount(widget.shares),
+                                formats.number(widget.shares),
+                              ),
                               style: theme.headlineMedium,
                             ),
                             if (widget.amount != null) ...[
                               const SizedBox(height: 12),
                               Text(
-                                '${widget.amount} free money',
+                                l10n.firstTradeFreeMoneyAmount(
+                                  formats.number(widget.amount!),
+                                ),
                                 style: theme.bodyMedium,
                               ),
                             ],
                           ],
                         ),
                         lower: Text(
-                          'Buy confirmed',
+                          l10n.firstTradeBuyConfirmed,
                           style: theme.titleMedium?.copyWith(
                             color: ProductColor.gain,
                           ),
@@ -277,16 +249,13 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                         ),
                       ),
                       const SizedBox(height: 26),
-                      Text('Your next move.', style: theme.headlineLarge),
+                      Text(l10n.firstTradeNextMove, style: theme.headlineLarge),
                       const SizedBox(height: 12),
-                      Text(
-                        'Keep finding your feet, or fund your wallet.',
-                        style: theme.bodyLarge,
-                      ),
+                      Text(l10n.firstTradeNextMoveBody, style: theme.bodyLarge),
                       const SizedBox(height: 28),
                       SetupChoiceCard(
-                        title: 'Keep using free money',
-                        caption: 'Build your confidence on the desk.',
+                        title: l10n.firstTradeKeepFreeMoney,
+                        caption: l10n.firstTradeKeepFreeMoneyDetail,
                         icon: const ProductMotionIcon(
                           file: 'goal-goal-animated.png',
                           animatedFile: 'goal-goal-animated.gif',
@@ -296,8 +265,8 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                       ),
                       const SizedBox(height: 14),
                       SetupChoiceCard(
-                        title: 'Add money',
-                        caption: 'See your deposit options.',
+                        title: l10n.commonAddMoney,
+                        caption: l10n.firstTradeAddMoneyDetail,
                         icon: const Icon(
                           Icons.add_rounded,
                           color: ProductColor.violet,
@@ -307,14 +276,19 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                       ),
                       const SizedBox(height: 20),
                       Text(
-                        'You can add money from your desk any time.',
+                        l10n.firstTradeAddMoneyLater,
                         style: theme.bodySmall,
                       ),
                     ],
                     if (_error != null) ...[
                       const SizedBox(height: 18),
                       Text(
-                        _error!,
+                        switch (_error!) {
+                          _FollowupError.notSaved =>
+                            l10n.onboardingCouldNotSave,
+                          _FollowupError.continueFailed =>
+                            l10n.firstTradeContinueSafe,
+                        },
                         style: theme.bodyMedium?.copyWith(
                           color: ProductColor.loss,
                         ),
@@ -335,7 +309,9 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
                         padding: const EdgeInsets.all(18),
                         shape: productSquircle(22),
                       ),
-                      child: Text(_busy ? 'Saving…' : 'Continue'),
+                      child: Text(
+                        _busy ? l10n.commonSaving : l10n.commonContinue,
+                      ),
                     ),
                   ),
                 ),
@@ -347,18 +323,36 @@ class _FirstStockFollowupState extends State<FirstStockFollowup> {
   }
 }
 
+/// The share count for picking "share" or "shares" in each language. The
+/// text shown is always the exact figure the server sent.
+num _shareCount(String shares) =>
+    double.tryParse(shares.replaceAll(',', '')) ?? 0;
+
+/// What the reminder step tells the player after trying to save.
+enum _ReminderNotice {
+  permissionDenied,
+  notificationsUnavailable,
+  reminderNotSet,
+  changedElsewhere,
+  notSaved,
+  savedReminderNotSet,
+  savedSyncPending,
+}
+
 class ReminderPreferencePage extends StatefulWidget {
   const ReminderPreferencePage({
     super.key,
     required this.preferences,
     required this.principal,
     required this.onDone,
+    this.syncPreferences,
     this.requestPermission = ProductNotificationPermission.request,
     this.setReminder = ProductNotificationPermission.setReminder,
   });
   final SharedPreferences preferences;
   final String principal;
   final Future<void> Function() onDone;
+  final Future<void> Function()? syncPreferences;
   final RequestOnboardingNotificationPermission requestPermission;
   final Future<bool> Function(String preference) setReminder;
   @override
@@ -371,7 +365,7 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
     widget.principal,
   );
   bool _busy = false;
-  String? _message;
+  _ReminderNotice? _message;
   bool _saved = false;
 
   Future<void> _save({bool skip = false}) async {
@@ -382,6 +376,8 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
       _busy = true;
       _message = null;
     });
+    var savedLocally = false;
+    var scheduledLocally = false;
     try {
       if (_saved && !skip) {
         await widget.onDone();
@@ -396,35 +392,106 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
         choice,
         permission,
       );
-      final scheduled = await widget.setReminder(
+      savedLocally = true;
+      if (mounted) {
+        UsageScope.of(context).track(
+          ProductEvent.reminderChoice(
+            ReminderFrequency.values.byName(choice.name),
+            switch (permission) {
+              OnboardingNotificationStatus.granted => PermissionOutcome.granted,
+              OnboardingNotificationStatus.denied => PermissionOutcome.denied,
+              _ => PermissionOutcome.notAsked,
+            },
+          ),
+        );
+      }
+      var scheduled = await widget.setReminder(
         permission == OnboardingNotificationStatus.granted
             ? choice.name
             : ReminderPreference.off.name,
       );
+      scheduledLocally = scheduled;
+      await widget.syncPreferences?.call();
       if (!mounted) return;
+      final effective = ReminderPreferences.read(
+        widget.preferences,
+        widget.principal,
+      );
+      if (effective != choice) {
+        scheduled = await widget.setReminder(
+          (effective ?? ReminderPreference.off).name,
+        );
+        if (!mounted) return;
+        setState(() => _selected = effective);
+      }
       if (choice != ReminderPreference.off &&
           permission != OnboardingNotificationStatus.granted) {
         setState(() {
           _saved = true;
           _message = permission == OnboardingNotificationStatus.denied
-              ? 'Notifications are off. You can change this in your phone settings.'
-              : 'Your preference is saved. Notifications aren’t available on this build yet.';
+              ? _ReminderNotice.permissionDenied
+              : _ReminderNotice.notificationsUnavailable;
         });
       } else if (!scheduled) {
-        setState(() => _message = 'Couldn’t set the reminder. Try again.');
+        setState(() => _message = _ReminderNotice.reminderNotSet);
       } else {
         await widget.onDone();
       }
+    } on ReminderPreferenceChanged {
+      if (!mounted) return;
+      // The server may have adopted a newer opt-out. Cancel the old schedule too.
+      try {
+        await widget.setReminder(
+          (ReminderPreferences.read(widget.preferences, widget.principal) ??
+                  ReminderPreference.off)
+              .name,
+        );
+      } catch (_) {
+        /* Reconciled again when the app resumes. */
+      }
+      if (mounted) {
+        setState(() {
+          _selected = ReminderPreferences.read(
+            widget.preferences,
+            widget.principal,
+          );
+          _message = _ReminderNotice.changedElsewhere;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _message = 'Couldn’t save that. Try again.');
+      if (mounted) {
+        _saved = savedLocally && scheduledLocally;
+        setState(
+          () => _message = !savedLocally
+              ? _ReminderNotice.notSaved
+              : !scheduledLocally
+              ? _ReminderNotice.savedReminderNotSet
+              : _ReminderNotice.savedSyncPending,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  String _notice(
+    AppLocalizations l10n,
+    _ReminderNotice notice,
+  ) => switch (notice) {
+    _ReminderNotice.permissionDenied => l10n.onboardingReminderPermissionOff,
+    _ReminderNotice.notificationsUnavailable =>
+      l10n.onboardingReminderUnavailable,
+    _ReminderNotice.reminderNotSet => l10n.onboardingReminderNotSet,
+    _ReminderNotice.changedElsewhere => l10n.onboardingReminderChanged,
+    _ReminderNotice.notSaved => l10n.onboardingCouldNotSave,
+    _ReminderNotice.savedReminderNotSet => l10n.onboardingReminderSavedNotSet,
+    _ReminderNotice.savedSyncPending => l10n.onboardingReminderSavedOffline,
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -440,7 +507,7 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
                 child: Padding(
                   padding: const EdgeInsets.only(left: 12, top: 6),
                   child: IconButton(
-                    tooltip: 'Skip reminders',
+                    tooltip: l10n.onboardingReminderSkip,
                     onPressed: _busy ? null : () => _save(skip: true),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -458,10 +525,13 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
                       ),
                     ),
                     const SizedBox(height: 26),
-                    Text('A little nudge?', style: theme.headlineLarge),
+                    Text(
+                      l10n.onboardingReminderTitle,
+                      style: theme.headlineLarge,
+                    ),
                     const SizedBox(height: 12),
                     Text(
-                      'How often would you like a reminder?',
+                      l10n.onboardingReminderQuestion,
                       style: theme.bodyLarge,
                     ),
                     const SizedBox(height: 30),
@@ -469,8 +539,8 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 14),
                         child: SetupChoiceCard(
-                          title: preference.label,
-                          caption: preference.caption,
+                          title: preference.label(l10n),
+                          caption: preference.caption(l10n),
                           selected: _selected == preference,
                           onTap: _busy
                               ? null
@@ -495,7 +565,10 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
                     if (_message != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(_message!, style: theme.bodyMedium),
+                        child: Text(
+                          _notice(l10n, _message!),
+                          style: theme.bodyMedium,
+                        ),
                       ),
                     SizedBox(
                       width: double.infinity,
@@ -508,7 +581,9 @@ class _ReminderPreferencePageState extends State<ReminderPreferencePage> {
                           padding: const EdgeInsets.all(18),
                           shape: productSquircle(22),
                         ),
-                        child: Text(_busy ? 'Saving…' : 'Continue'),
+                        child: Text(
+                          _busy ? l10n.commonSaving : l10n.commonContinue,
+                        ),
                       ),
                     ),
                   ],

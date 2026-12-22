@@ -64,6 +64,15 @@ android {
         }
     }
 
+    // Flutter compiles only the requested platform, but plugins still bring
+    // every one of theirs. Drop those, so a phone the app cannot run on is
+    // refused at install instead of crashing at launch.
+    if (project.findProperty("target-platform") == "android-arm64") {
+        packaging {
+            jniLibs.excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -95,4 +104,11 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.7")
+    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
+    testImplementation("junit:junit:4.13.2")
 }

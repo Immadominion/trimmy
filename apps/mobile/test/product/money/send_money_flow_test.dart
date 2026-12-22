@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,9 +15,22 @@ import 'package:trimmy/product/design/product_theme.dart';
 import 'package:trimmy/product/money/real_holdings.dart';
 import 'package:trimmy/product/money/send_money_flow.dart';
 import '../../support/account_data_fixtures.dart' as fixtures;
+import '../../support/l10n_harness.dart';
 
 const _friend = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
 const _ondoMint = 'GbfDNU3Mx1nHrGdDqWhk3kqVtbzbx9frxMV8Srb6vEtd';
+final _policyFixtures =
+    jsonDecode(
+          File(
+            '../../tool/testing/fixtures/client-send-policy.json',
+          ).readAsStringSync(),
+        )
+        as List;
+String _wire(String name) =>
+    _policyFixtures.firstWhere(
+          (item) => item['name'] == name,
+        )['envelope']['unsignedTransaction']
+        as String;
 final _origin = Uri.parse('https://trimmy.example');
 
 class _Reader implements AccountPortfolioReader {
@@ -115,6 +131,7 @@ Map<String, Object?> _review({
   int decimals = 6,
   String received = '5000000',
 }) => {
+  'id': '77777777-7777-4777-8777-777777777777',
   'review': {
     'asset': {
       'kind': mint == null ? 'sol' : 'token',
@@ -135,13 +152,20 @@ Map<String, Object?> _review({
         .add(const Duration(minutes: 1))
         .toIso8601String(),
   },
-  'unsignedTransaction': 'AQ${'A' * 200}',
+  'unsignedTransaction': _wire(
+    mint == null
+        ? 'sol'
+        : mint == _ondoMint
+        ? 'stock'
+        : 'usdc',
+  ),
   'reviewToken': 'payload.mac',
 };
 
 void main() {
   late _Account account;
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     final portfolio = AccountPortfolioRepository(
       reader: _Reader(),
       clock: () => DateTime.parse('2026-09-14T17:28:28Z'),
@@ -161,23 +185,28 @@ void main() {
     WidgetTester tester,
     Future<http.Response> Function(http.Request) handler, {
     String? asset,
+    bool handleRecovery = false,
+    Locale? locale,
   }) async {
     final requests = <http.Request>[];
+    final flow = SendMoneyFlow(
+      account: account,
+      origin: _origin,
+      initialAsset: asset,
+      pollInterval: const Duration(milliseconds: 10),
+      httpClient: MockClient((request) {
+        if (!handleRecovery && request.url.path.endsWith('/recovery')) {
+          return Future.value(_reply({'transfer': null}));
+        }
+        requests.add(request);
+        return handler(request);
+      }),
+      onBack: () {},
+    );
     await tester.pumpWidget(
-      MaterialApp(
-        theme: productTheme(),
-        home: SendMoneyFlow(
-          account: account,
-          origin: _origin,
-          initialAsset: asset,
-          pollInterval: const Duration(milliseconds: 10),
-          httpClient: MockClient((request) {
-            requests.add(request);
-            return handler(request);
-          }),
-          onBack: () {},
-        ),
-      ),
+      locale == null
+          ? MaterialApp(theme: productTheme(), home: flow)
+          : localizedTestApp(locale: locale, home: flow),
     );
     await pump(tester);
     return requests;
@@ -227,6 +256,30 @@ void main() {
     },
   );
 
+  testWidgets('a French send takes a comma decimal and reads in French', (
+    tester,
+  ) async {
+    final requests = await mount(tester, (request) async {
+      if (request.url.path.endsWith('/preview')) {
+        return _reply(_review(amountRaw: '2500000', received: '2500000'));
+      }
+      return _reply({'status': 'pending'});
+    }, locale: const Locale('fr'));
+    expect(find.text('Envoyer vers un portefeuille Solana'), findsOneWidget);
+    await fill(tester, fixtures.wallet, '5');
+    expect(
+      find.text('C’est ton propre portefeuille. Saisis une autre adresse.'),
+      findsOneWidget,
+    );
+    await fill(tester, _friend, '2,5');
+    expect(jsonDecode(requests.single.body)['amountRaw'], '2500000');
+    expect(find.text('Vérifie ton envoi'), findsOneWidget);
+    expect(find.text('2,5 USDC'), findsOneWidget);
+    expect(find.text('Frais de réseau'), findsOneWidget);
+    expect(find.text('Envoyer maintenant'), findsOneWidget);
+    expect(account.signatures, 0);
+  });
+
   testWidgets('never shows a review for a different send than was asked', (
     tester,
   ) async {
@@ -252,11 +305,77 @@ void main() {
       find.text('That’s your own wallet. Enter another address.'),
       findsOneWidget,
     );
+    // Editing either field clears the message about the last try.
+    await tester.enterText(
+      find.byKey(const ValueKey('send-destination')),
+      _friend,
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('send-notice')), findsNothing);
     await fill(tester, _friend, '81');
     expect(find.textContaining('ready to send.'), findsWidgets);
     expect(requests, isEmpty);
     await fill(tester, _friend, '5');
     expect(find.textContaining('That address isn’t a wallet.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a pasted address is read exactly: trimmed, from a plain solana: link, never stripped',
+    (tester) async {
+      final requests = await mount(tester, (request) async {
+        return _reply(_review());
+      });
+      // A leading space and a line break no longer cost the last character.
+      await fill(tester, ' $_friend\n', '5');
+      expect(jsonDecode(requests.single.body)['destination'], _friend);
+    },
+  );
+
+  testWidgets(
+    'a solana: link gives its address; a character outside it is refused',
+    (tester) async {
+      final requests = await mount(tester, (_) async => _reply(_review()));
+      // 'l' is not in the address alphabet: refused, not quietly removed.
+      await fill(tester, '${_friend}l', '5');
+      expect(requests, isEmpty);
+      expect(find.byKey(const ValueKey('send-notice')), findsOneWidget);
+      await fill(tester, 'solana:$_friend', '5');
+      expect(jsonDecode(requests.single.body)['destination'], _friend);
+    },
+  );
+
+  testWidgets('the sheet can close while it checks for an earlier send', (
+    tester,
+  ) async {
+    final recovery = Completer<http.Response>();
+    var closed = 0;
+    final flow = SendMoneyFlow(
+      account: account,
+      origin: _origin,
+      httpClient: MockClient((request) => recovery.future),
+      onBack: () => closed++,
+    );
+    await tester.pumpWidget(MaterialApp(theme: productTheme(), home: flow));
+    await tester.pump();
+    final back = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.arrow_back_rounded),
+    );
+    expect(
+      back.onPressed,
+      isNotNull,
+      reason: 'closing never waits on the check',
+    );
+    back.onPressed!();
+    expect(closed, 1);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('send-amount')))
+          .enabled,
+      isFalse,
+      reason: 'the form waits for the check',
+    );
+    recovery.complete(_reply({'transfer': null}));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('sends stock tokens in shares, and cancelling sends nothing', (
@@ -297,6 +416,24 @@ void main() {
     expect(requests, hasLength(1));
   });
 
+  testWidgets('hidden extra transfer is rejected before the wallet signs', (
+    tester,
+  ) async {
+    final requests = await mount(
+      tester,
+      (_) async => _reply({
+        ..._review(),
+        'unsignedTransaction': _wire('usdc/extra-sol'),
+      }),
+    );
+    await fill(tester, _friend, '5');
+    await tester.tap(find.byKey(const ValueKey('send-confirm')));
+    await pump(tester);
+    expect(find.textContaining('doesn’t match your review'), findsOneWidget);
+    expect(account.signatures, 0);
+    expect(requests.length, 1);
+  });
+
   test('Max keeps SOL for fees and lists only what can be sent', () async {
     final holdings = realWalletHoldings(account)!;
     final assets = sendableAssets(holdings);
@@ -305,4 +442,40 @@ void main() {
     expect(assets[0].availableRaw, '80000000');
     expect(assets[1].maxRaw, '48000000');
   });
+  testWidgets(
+    'lost acknowledgement and reopening recover the same send without signing again',
+    (tester) async {
+      var broadcasts = 0;
+      Future<http.Response> handler(http.Request request) async {
+        if (request.url.path.endsWith('/recovery')) {
+          return _reply({
+            'transfer': broadcasts == 0
+                ? null
+                : {..._review(), 'status': 'pending', 'signature': '5' * 88},
+          });
+        }
+        if (request.url.path.endsWith('/preview')) return _reply(_review());
+        if (request.url.path.endsWith('/execute')) {
+          broadcasts++;
+          throw Exception('reply lost');
+        }
+        return _reply({'status': 'pending', 'slot': null});
+      }
+
+      await mount(tester, handler, handleRecovery: true);
+      await fill(tester, _friend, '5');
+      await tester.tap(find.byKey(const ValueKey('send-confirm')));
+      await pump(tester);
+      expect(find.text('Sending'), findsOneWidget);
+      expect(account.signatures, 1);
+      expect(broadcasts, 1);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester);
+      await mount(tester, handler, handleRecovery: true);
+      expect(find.text('Sending'), findsOneWidget);
+      expect(account.signatures, 1);
+      expect(broadcasts, 1);
+      expect(find.byKey(const ValueKey('send-confirm')), findsNothing);
+    },
+  );
 }
