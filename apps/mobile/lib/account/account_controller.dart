@@ -343,10 +343,17 @@ class AccountController extends ChangeNotifier {
     );
   }
 
-  Future<String> signReviewedStockTransaction({
+  /// Asks the wallet for one signature, on [transaction] and nothing else.
+  ///
+  /// [check] reads the transaction on this phone and throws unless it is the
+  /// send or trade the person entered (send_transaction_policy.dart,
+  /// trade_transaction_policy.dart). It always runs, so the wallet is never
+  /// asked to sign on the API's word alone.
+  Future<String> signReviewedTransaction({
     required String wallet,
     required String transaction,
     required DateTime expiresAt,
+    required Future<void> Function(String transaction) check,
   }) async {
     final subject = _subject,
         account = _accountId,
@@ -360,6 +367,7 @@ class AccountController extends ChangeNotifier {
       throw const WalletTradeException('ACCOUNT_CHANGED');
     }
     final plan = ReviewedTransaction.parse(transaction, wallet);
+    await check(transaction);
     await freshAccessToken();
     if (!_portfolioIdentityCurrent(subject, account, generation)) {
       throw const WalletTradeException('ACCOUNT_CHANGED');

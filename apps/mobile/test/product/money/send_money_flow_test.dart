@@ -103,11 +103,13 @@ class _Account extends ChangeNotifier implements AccountController {
   }
 
   @override
-  Future<String> signReviewedStockTransaction({
+  Future<String> signReviewedTransaction({
     required String wallet,
     required String transaction,
     required DateTime expiresAt,
+    required Future<void> Function(String transaction) check,
   }) async {
+    await check(transaction);
     if (cancelWith != null) throw WalletTradeException(cancelWith!);
     signatures++;
     return 'c2lnbmVk${'A' * 120}';
@@ -476,6 +478,53 @@ void main() {
       expect(account.signatures, 1);
       expect(broadcasts, 1);
       expect(find.byKey(const ValueKey('send-confirm')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a reviewed send this screen did not ask for is never offered for a signature',
+    (tester) async {
+      await mount(
+        tester,
+        (request) async => _reply({
+          'transfer': {..._review(), 'status': 'reviewed', 'signature': null},
+        }),
+        handleRecovery: true,
+      );
+      expect(find.byKey(const ValueKey('send-confirm')), findsNothing);
+      expect(find.byKey(const ValueKey('send-review')), findsOneWidget);
+      expect(account.signatures, 0);
+    },
+  );
+
+  testWidgets(
+    'a send the server never received returns to the same review, not to another',
+    (tester) async {
+      final asked = _review();
+      Object? recovered;
+      await mount(tester, (request) async {
+        if (request.url.path.endsWith('/recovery')) {
+          return _reply({'transfer': recovered});
+        }
+        if (request.url.path.endsWith('/preview')) return _reply(asked);
+        throw Exception('connection lost');
+      }, handleRecovery: true);
+      await fill(tester, _friend, '5');
+      recovered = {...asked, 'status': 'reviewed', 'signature': null};
+      await tester.tap(find.byKey(const ValueKey('send-confirm')));
+      await pump(tester);
+      expect(find.byKey(const ValueKey('send-confirm')), findsOneWidget);
+      // The same id, now paying someone else, is not that send.
+      recovered = {
+        ...asked,
+        'unsignedTransaction': _wire('sol'),
+        'status': 'reviewed',
+        'signature': null,
+      };
+      await tester.tap(find.byKey(const ValueKey('send-confirm')));
+      await pump(tester);
+      expect(find.byKey(const ValueKey('send-confirm')), findsNothing);
+      expect(find.byKey(const ValueKey('send-review')), findsOneWidget);
     },
   );
 }

@@ -17,6 +17,7 @@ import 'package:trimmy/product/market/live_trading.dart';
 import 'package:trimmy/product/market/market_models.dart';
 import '../../support/account_data_fixtures.dart' as fixtures;
 import '../../support/l10n_harness.dart';
+import '../../support/trade_transaction.dart';
 import 'live_trading_test_support.dart';
 
 const _appleMint = 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp';
@@ -267,11 +268,13 @@ class _Account extends ChangeNotifier implements AccountController {
   }
 
   @override
-  Future<String> signReviewedStockTransaction({
+  Future<String> signReviewedTransaction({
     required String wallet,
     required String transaction,
     required DateTime expiresAt,
+    required Future<void> Function(String transaction) check,
   }) async {
+    await check(transaction);
     signatures++;
     return 'fake-signed-transaction';
   }
@@ -835,12 +838,78 @@ void main() {
   );
 
   testWidgets(
+    'a transaction that is not the trade typed here is never signed',
+    (tester) async {
+      const amount = '5000000', output = '1240000';
+      final swaps = (await tester.runAsync(
+        () async => {
+          'more money': await tradeTransaction(
+            wallet: fixtures.wallet,
+            mint: fixtures.nvidiaMint,
+            amountRaw: '25000000',
+            outputRaw: output,
+          ),
+          'another token': await tradeTransaction(
+            wallet: fixtures.wallet,
+            mint: _appleMint,
+            amountRaw: amount,
+            outputRaw: output,
+          ),
+          'less than the minimum shown': await tradeTransaction(
+            wallet: fixtures.wallet,
+            mint: fixtures.nvidiaMint,
+            amountRaw: amount,
+            outputRaw: '1000',
+          ),
+          'a sale': await tradeTransaction(
+            wallet: fixtures.wallet,
+            mint: fixtures.nvidiaMint,
+            side: 'sell',
+            amountRaw: amount,
+            outputRaw: output,
+          ),
+          'nothing readable': 'test-unsigned',
+        },
+      ))!;
+      var transaction = '', executed = 0;
+      await mount(tester, (request) async {
+        if (request.url.path.endsWith('preview')) {
+          return _reply({
+            'order': {..._order('reviewed'), 'transaction': transaction},
+          });
+        }
+        if (request.url.path.endsWith('execute')) executed++;
+        return defaults(request);
+      });
+      for (final swap in swaps.entries) {
+        transaction = swap.value;
+        await tap(tester, 'live-order-review');
+        await tap(tester, 'live-order-confirm');
+        expect(account.signatures, 0, reason: swap.key);
+        expect(executed, 0, reason: swap.key);
+        await tester.binding.handlePopRoute();
+        await pump(tester);
+      }
+      await clean(tester);
+    },
+  );
+
+  testWidgets(
     'lost execute reply reconciles one signed order without another dispatch',
     (tester) async {
       var dispatched = 0;
+      final transaction = await tester.runAsync(
+        () => tradeTransaction(
+          wallet: fixtures.wallet,
+          mint: fixtures.nvidiaMint,
+          outputRaw: '1240000',
+        ),
+      );
       await mount(tester, (request) async {
         if (request.url.path.endsWith('preview')) {
-          return _reply({'order': _order('reviewed')});
+          return _reply({
+            'order': {..._order('reviewed'), 'transaction': transaction},
+          });
         }
         if (request.url.path.endsWith('execute')) {
           dispatched++;
