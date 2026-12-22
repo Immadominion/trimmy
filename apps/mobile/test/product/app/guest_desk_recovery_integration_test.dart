@@ -46,6 +46,20 @@ class _SignedOutAuth implements PracticeAuth {
   Future<void> close() => events.close();
 }
 
+/// A provider that could not start, on a phone with a Solana wallet.
+class _DownAuth extends _SignedOutAuth implements WalletSignInAuth {
+  _DownAuth() {
+    state = const PracticeAuthState.failed();
+  }
+  final opened = Completer<PracticeSignInResult>();
+  @override
+  bool get walletSignInAvailable => true;
+  @override
+  bool get usesOwnWallet => false;
+  @override
+  Future<PracticeSignInResult> signInWithWallet() => opened.future;
+}
+
 class _SignedInAuth implements PracticeAuth {
   @override
   PracticeAuthState state = const PracticeAuthState.signedIn('subject-a');
@@ -375,4 +389,68 @@ void main() {
     expect(sessionRequests, 2);
     expect(account.phase, AccountPhase.error);
   });
+
+  for (final returning in [false, true]) {
+    testWidgets('a provider that is down leaves a way in '
+        '(${returning ? 'used before' : 'fresh install'})', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        if (returning) 'trimmy.product.introduction-exited.v1': true,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      final auth = _DownAuth();
+      final client = MockClient((_) async => http.Response('', 503));
+      final account = AccountController(
+        auth: auth,
+        guestRepository: OfficeProgressRepository.fromPreferences(preferences),
+        store: _MemorySyncStore(),
+        httpClient: client,
+        baseUri: Uri.parse('https://api.trimmy.test'),
+        guestSessions: _ExpiredGuests(GuestSessionFailure.offline),
+      );
+      addTearDown(() async {
+        account.dispose();
+        await auth.close();
+        client.close();
+      });
+      await account.initialize();
+      expect(account.phase, AccountPhase.error);
+      await tester.pumpWidget(
+        StockResearchHost(
+          config: StockResearchConfig.parse(apiUrl: ''),
+          child: TrimmyProductApp(
+            preferences: preferences,
+            account: account,
+            accountConfigurationFailed: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Couldn’t open Trimmy'), findsNothing);
+      expect(find.textContaining('having issues'), findsOneWidget);
+
+      // Opening the wallet keeps this page, whatever the wallet answers.
+      final wallet = find.byKey(const ValueKey('sign-in-wallet'));
+      await tester.tap(wallet);
+      await tester.pump();
+      expect(wallet, findsOneWidget);
+      auth.opened.complete(PracticeSignInResult.cancelled);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(wallet, findsOneWidget);
+
+      final guest = find.byKey(const ValueKey('sign-in-guest'));
+      await _reveal(tester, guest);
+      await tester.tap(guest);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(account.phase, AccountPhase.guest);
+      expect(wallet, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }

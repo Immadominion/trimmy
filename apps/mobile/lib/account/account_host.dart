@@ -13,7 +13,9 @@ import 'account_controller.dart';
 import 'auth.dart';
 import 'config.dart';
 import 'guest_session.dart';
+import 'mobile_wallet_service.dart';
 import 'privy_auth.dart';
+import 'wallet_fallback_auth.dart';
 
 /// Owns native integration resources for the lifetime of the application.
 /// Browser previews and unconfigured builds remain usable as guest practice.
@@ -49,8 +51,16 @@ class _PracticeAccountHostState extends State<PracticeAccountHost>
       try {
         final config = PracticeAccountConfig.fromEnvironment();
         if (config.enabled) {
-          _auth = createPracticeAuth(config);
           _client = http.Client();
+          _auth = WalletFallbackAuth(
+            provider: createPracticeAuth(config),
+            wallet: const MethodChannelMobileWalletService(),
+            client: WalletSignInClient(
+              client: _client!,
+              baseUri: config.apiUri!,
+            ),
+            store: SecureWalletSessionStore(),
+          );
           final guestSessions = GuestSessionController(
             store: SecureGuestCredentialStore(),
             client: HttpGuestSessionClient(

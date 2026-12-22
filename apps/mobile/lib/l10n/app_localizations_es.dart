@@ -3177,6 +3177,21 @@ class AppLocalizationsEs extends AppLocalizations {
       'El inicio de sesión no está disponible en este momento.';
 
   @override
+  String get signInErrorProviderTrouble =>
+      'Este método de inicio de sesión tiene problemas con los usuarios nuevos. ¿Ya tienes una cuenta? Inténtalo de nuevo en unos minutos.';
+
+  @override
+  String get signInContinueWithWallet => 'Continuar con una billetera';
+
+  @override
+  String get signInErrorNoWallet =>
+      'No encontramos una billetera de Solana en este teléfono. Instala una e inténtalo de nuevo.';
+
+  @override
+  String get signInErrorWallet =>
+      'No pudimos iniciar sesión con esa billetera. Inténtalo de nuevo.';
+
+  @override
   String get signInErrorEmailInvalid =>
       'Ingresa un correo electrónico completo.';
 
@@ -3996,7 +4011,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get infoPrivacyAccountBody =>
-      'El inicio de sesión usa Privy y el proveedor de correo o red social que elijas. Trimmy recibe identificadores de cuenta, credenciales de sesión y los datos disponibles de las cuentas vinculadas, como tu correo, tu nombre de usuario o tu foto de perfil, para autenticarte y recuperar tu progreso. Continuar como invitado crea una sesión aparte; la actividad como invitado también puede guardarse en nuestro servidor. Al iniciar sesión, ese progreso puede vincularse a tu cuenta.';
+      'El inicio de sesión usa Privy y el proveedor de correo o red social que elijas. Trimmy recibe identificadores de cuenta, credenciales de sesión y los datos disponibles de las cuentas vinculadas, como tu correo, tu nombre de usuario o tu foto de perfil, para autenticarte y recuperar tu progreso. Si en su lugar continúas con tu propia billetera de Solana, Trimmy recibe su dirección pública y un mensaje de inicio de sesión firmado, sin correo ni cuenta social. Continuar como invitado crea una sesión aparte; la actividad como invitado también puede guardarse en nuestro servidor. Al iniciar sesión, ese progreso puede vincularse a tu cuenta.';
 
   @override
   String get infoPrivacyPracticeBody =>
@@ -4014,7 +4029,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get infoPrivacyWalletsBody =>
-      'Privy proporciona la billetera integrada y la interfaz de firma. Trimmy usa tu dirección pública de Solana para consultar saldos, pedir cotizaciones y preparar las transacciones que revisas. Nuestro servidor recibe las transacciones firmadas para enviarlas y guarda las condiciones de la orden, las referencias de la transacción y su estado. Las direcciones de billetera, los montos de tokens y las firmas de las transacciones son públicos en la blockchain. Cerrar Trimmy no puede borrar esos registros.';
+      'Privy proporciona la billetera integrada y la interfaz de firma. Si iniciaste sesión con tu propia billetera, esa app guarda tus claves y te pide aprobar cada transacción. Trimmy usa tu dirección pública de Solana para consultar saldos, pedir cotizaciones y preparar las transacciones que revisas. Nuestro servidor recibe las transacciones firmadas para enviarlas y guarda las condiciones de la orden, las referencias de la transacción y su estado. Las direcciones de billetera, los montos de tokens y las firmas de las transacciones son públicos en la blockchain. Cerrar Trimmy no puede borrar esos registros.';
 
   @override
   String get infoPrivacyFundingTitle => 'Agregar dinero';

@@ -35,6 +35,7 @@ internal object MobileWalletBridge {
         val address: String? = null,
         val wire: ByteArray? = null,
         val requestHash: String? = null,
+        val challenge: MobileWalletSignIn? = null,
     ) {
         @Volatile var dispatched = false
         var started = false
@@ -82,20 +83,34 @@ internal object MobileWalletBridge {
                     clearPending(hash)
                     result.success(null)
                 }
-                "connect", "disconnect", "signAndSend" -> {
+                "connect", "disconnect", "signAndSend", "signIn", "signTransaction" -> {
                     var address: String? = null
                     var wire: ByteArray? = null
                     var hash: String? = null
+                    var challenge: MobileWalletSignIn? = null
+                    if (call.method == "signIn") {
+                        challenge = MobileWalletSignIn.of(
+                            call.argument<String>("nonce"),
+                            call.argument<String>("issuedAt"),
+                            call.argument<String>("expirationTime"),
+                        ) ?: fail("INVALID_REQUEST")
+                        // A new sign-in always lets the user choose the wallet.
+                        forgetConnection()
+                    }
+                    if (call.method == "signTransaction") {
+                        // The reviewed order or send, already checked in Dart
+                        // (reviewed_transaction.dart). The wallet only signs it:
+                        // nothing is sent from here, so a retry is safe.
+                        address = call.argument<String>("address") ?: fail("INVALID_TRANSACTION")
+                        if (!MobileWalletWire.isAddress(address)) fail("INVALID_TRANSACTION")
+                        wire = decodeWire(call)
+                    }
                     if (call.method == "signAndSend") {
                         if (pending() != null) fail("OUTCOME_UNKNOWN")
                         address = call.argument<String>("address") ?: fail("INVALID_TRANSACTION")
                         if (connectedAddress == null || adapter == null) fail("NOT_CONNECTED")
                         if (address != connectedAddress) fail("ACCOUNT_CHANGED")
-                        val encoded = call.argument<String>("unsignedTransaction") ?: fail("INVALID_TRANSACTION")
-                        if (encoded.length > 1644) fail("INVALID_TRANSACTION")
-                        wire = try { Base64.decode(encoded, Base64.NO_WRAP) } catch (_: Exception) {
-                            fail("INVALID_TRANSACTION")
-                        }
+                        wire = decodeWire(call)
                         MobileWalletWire.validate(wire, address)
                         hash = MobileWalletWire.hash(wire)
                         if (prefs!!.getStringSet("used", emptySet())!!.contains(hash)) fail("INVALID_TRANSACTION")
@@ -105,7 +120,7 @@ internal object MobileWalletBridge {
                         result.success(null)
                         return
                     }
-                    val request = Request(UUID.randomUUID().toString(), call.method, result, address, wire, hash)
+                    val request = Request(UUID.randomUUID().toString(), call.method, result, address, wire, hash, challenge)
                     current = request
                     try {
                         activity.startActivity(Intent(activity, MobileWalletActivity::class.java).putExtra("request", request.id))
@@ -120,6 +135,14 @@ internal object MobileWalletBridge {
         } catch (_: Exception) {
             result.error("MOBILE_WALLET_UNAVAILABLE", "MOBILE_WALLET_UNAVAILABLE", null)
         }
+    }
+
+    private fun decodeWire(call: MethodCall): ByteArray {
+        val encoded = call.argument<String>("unsignedTransaction") ?: fail("INVALID_TRANSACTION")
+        if (encoded.length > 1644) fail("INVALID_TRANSACTION")
+        val wire = try { Base64.decode(encoded, Base64.NO_WRAP) } catch (_: Exception) { fail("INVALID_TRANSACTION") }
+        if (wire.size !in 134..1232) fail("INVALID_TRANSACTION")
+        return wire
     }
 
     fun request(id: String?): Request? = current?.takeIf { it.id == id }
@@ -193,6 +216,39 @@ internal object MobileWalletBridge {
     private fun fail(suffix: String): Nothing = throw MobileWalletFailure("MOBILE_WALLET_$suffix")
 }
 
+/**
+ * One sign-in request. Everything a wallet shows is fixed here and matches the
+ * server's text byte for byte (wallet-sign-in.ts), so no server answer can make
+ * the wallet sign in to another site or sign other words.
+ */
+internal class MobileWalletSignIn private constructor(
+    val nonce: String,
+    val issuedAt: String,
+    val expirationTime: String,
+) {
+    fun message(address: String): String = listOf(
+        "$DOMAIN wants you to sign in with your Solana account:", address, "", STATEMENT, "",
+        "URI: $URI", "Version: $VERSION", "Chain ID: $CHAIN", "Nonce: $nonce",
+        "Issued At: $issuedAt", "Expiration Time: $expirationTime",
+    ).joinToString("\n")
+
+    companion object {
+        const val DOMAIN = "trimmy.xyz"
+        const val URI = "https://trimmy.xyz"
+        const val STATEMENT = "Sign in to Trimmy. This is free and cannot move your money."
+        const val VERSION = "1"
+        const val CHAIN = "solana:mainnet"
+        private val nonceShape = Regex("[0-9a-f]{32}")
+        private val timeShape = Regex("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z")
+
+        fun of(nonce: String?, issuedAt: String?, expirationTime: String?): MobileWalletSignIn? =
+            if (nonce != null && issuedAt != null && expirationTime != null && nonceShape.matches(nonce) &&
+                timeShape.matches(issuedAt) && timeShape.matches(expirationTime)) {
+                MobileWalletSignIn(nonce, issuedAt, expirationTime)
+            } else null
+    }
+}
+
 internal object MobileWalletRecovery {
     fun wasResolved(hash: String, signature: String?, used: Set<String>, requireSignature: Boolean): Boolean =
         Regex("[a-f0-9]{64}").matches(hash) && used.contains(hash) &&
@@ -217,7 +273,7 @@ internal object MobileWalletOutcome {
     }
 }
 
-/** Only one unsigned signer, the connected source. No message/key signing API. */
+/** Encoding, and the funding check: one unsigned signer, the connected source. */
 internal object MobileWalletWire {
     private const val ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     private val base = BigInteger.valueOf(58)
@@ -246,6 +302,7 @@ internal object MobileWalletWire {
         return ByteArray(value.takeWhile { it == '1' }.length) + bytes
     }
 
+    fun isAddress(value: String): Boolean = try { decode(value).size == 32 } catch (_: Exception) { false }
     fun isSignature(value: String): Boolean = try { decode(value).size == 64 } catch (_: Exception) { false }
     fun hash(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 

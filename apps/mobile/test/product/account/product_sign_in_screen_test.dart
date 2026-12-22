@@ -261,6 +261,153 @@ void main() {
     );
   }
 
+  for (final result in [
+    PracticeSignInResult.failed,
+    PracticeSignInResult.unavailable,
+  ]) {
+    testWidgets('provider ${result.name} offers the wallet, which signs in', (
+      tester,
+    ) async {
+      final auth = _WalletAuth(), h = _Harness(auth);
+      auth.login = () async => result;
+      await _mount(tester, h);
+      // Always there, quietly, so a wallet account can come back.
+      expect(_walletButton, findsOneWidget);
+      expect(find.byType(SignInWalletButton), findsNothing);
+      await _tap(tester, find.byKey(const ValueKey('sign-in-google')));
+      await _expectError(tester);
+      expect(find.textContaining(_trouble), findsOneWidget);
+      expect(find.byType(SignInWalletButton), findsOneWidget);
+      expect(_walletButton, findsOneWidget);
+
+      auth.walletResult = PracticeSignInResult.signedIn;
+      await _tap(tester, _walletButton);
+      expect(auth.opened, 1);
+      expect(h.controller.phase, AccountPhase.active, reason: h.diagnostic);
+      expect(h.completed, 1);
+    });
+  }
+
+  testWidgets('without a wallet the message does not promise one', (
+    tester,
+  ) async {
+    final auth = _WalletAuth()..walletSignInAvailable = false;
+    final h = _Harness(auth);
+    auth.login = () async => PracticeSignInResult.failed;
+    await _mount(tester, h);
+    await _tap(tester, find.byKey(const ValueKey('sign-in-google')));
+    await _expectError(tester);
+    expect(find.textContaining(_trouble), findsNothing);
+    expect(_walletButton, findsNothing);
+  });
+
+  testWidgets('a phone that is offline is not told the method has issues', (
+    tester,
+  ) async {
+    final auth = _WalletAuth(), h = _Harness(auth)..online = false;
+    auth.login = () async => PracticeSignInResult.failed;
+    await _mount(tester, h);
+    await _tap(tester, find.byKey(const ValueKey('sign-in-google')));
+    await _expectError(tester);
+    expect(find.textContaining(_trouble), findsNothing);
+    expect(find.byType(SignInWalletButton), findsNothing);
+  });
+
+  testWidgets('closing the provider is not a provider problem', (tester) async {
+    final auth = _WalletAuth(), h = _Harness(auth);
+    await _mount(tester, h);
+    await _tap(tester, find.byKey(const ValueKey('sign-in-google')));
+    await _expectError(tester);
+    expect(find.textContaining(_trouble), findsNothing);
+    expect(find.byType(SignInWalletButton), findsNothing);
+  });
+
+  testWidgets('a provider that could not start says so at once', (
+    tester,
+  ) async {
+    final auth = _WalletAuth()..state = const PracticeAuthState.failed();
+    final h = _Harness(auth);
+    await _mount(tester, h);
+    expect(h.controller.signInProviderFailed, isTrue);
+    expect(find.textContaining(_trouble), findsOneWidget);
+    expect(find.byType(SignInWalletButton), findsOneWidget);
+  });
+
+  testWidgets('each wallet problem has its own words', (tester) async {
+    final auth = _WalletAuth(), h = _Harness(auth);
+    await _mount(tester, h);
+    for (final (result, words, again) in [
+      (PracticeSignInResult.noWallet, 'No Solana wallet found', false),
+      (PracticeSignInResult.failed, 'sign in with that wallet', true),
+      (PracticeSignInResult.cancelled, 'closed', false),
+    ]) {
+      auth.walletResult = result;
+      await _tap(tester, _walletButton);
+      await _expectError(tester);
+      expect(find.textContaining(words), findsOneWidget, reason: result.name);
+      expect(
+        find.byType(SignInWalletButton),
+        again ? findsOneWidget : findsNothing,
+      );
+      expect(_walletButton, findsOneWidget);
+      expect(h.completed, 0);
+    }
+  });
+
+  testWidgets('email in trouble offers the wallet on its own page', (
+    tester,
+  ) async {
+    final auth = _WalletAuth(), h = _Harness(auth);
+    auth.sendCode = () async => PracticeEmailCodeResult.unavailable;
+    await _mount(tester, h);
+    await _tap(tester, find.byKey(const ValueKey('sign-in-email')));
+    expect(_walletButton, findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('sign-in-email-field')),
+      'person@example.test',
+    );
+    await _tap(tester, find.byKey(const ValueKey('sign-in-send-code')));
+    await _expectError(tester);
+    expect(find.textContaining(_trouble), findsOneWidget);
+    expect(_walletButton, findsOneWidget);
+
+    // A code that fails may be mistyped: keep saying so, and offer the wallet.
+    auth.sendCode = null;
+    auth.login = () async => PracticeSignInResult.failed;
+    await _tap(tester, find.byKey(const ValueKey('sign-in-send-code')));
+    await tester.enterText(
+      find.byKey(const ValueKey('sign-in-code-field')),
+      '000000',
+    );
+    await _flush(tester);
+    expect(find.textContaining('code did not work'), findsOneWidget);
+    auth.walletResult = PracticeSignInResult.signedIn;
+    await _tap(tester, _walletButton);
+    expect(h.controller.phase, AccountPhase.active, reason: h.diagnostic);
+    expect(h.completed, 1);
+  });
+
+  for (final width in [320.0, 412.0]) {
+    testWidgets('the wallet message fits at width $width with large text', (
+      tester,
+    ) async {
+      final auth = _WalletAuth(), h = _Harness(auth);
+      auth.login = () async => PracticeSignInResult.failed;
+      await _mount(tester, h, size: Size(width, 640), textScale: 2);
+      await _tap(
+        tester,
+        find.descendant(
+          of: find.byKey(const ValueKey('sign-in-google')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      await _expectError(tester);
+      await tester.ensureVisible(_walletButton);
+      await tester.pump();
+      expect(_walletButton.hitTestable(), findsOneWidget);
+    });
+  }
+
   testWidgets('provider success waits for server binding and completes once', (
     tester,
   ) async {
@@ -553,6 +700,9 @@ void main() {
   }
 }
 
+const _trouble = 'having issues for new users';
+final _walletButton = find.byKey(const ValueKey('sign-in-wallet'));
+
 Future<void> _expectError(WidgetTester tester) async {
   final error = find.byKey(const ValueKey('sign-in-error'));
   expect(error, findsOneWidget);
@@ -657,8 +807,11 @@ Future<void> _mount(
 }
 
 class _Harness {
-  _Harness() {
+  _Harness([_Auth? using]) : auth = using ?? _Auth() {
     client = MockClient((request) async {
+      if (request.url.path == '/health' && online) {
+        return http.Response('', 200);
+      }
       requests.add(
         '${request.method} ${request.url.path} '
         'expectedAuth=${request.headers['authorization'] == 'Bearer test-token'}',
@@ -688,7 +841,8 @@ class _Harness {
     );
   }
 
-  final auth = _Auth();
+  final _Auth auth;
+  bool online = true;
   final guests = _Guests();
   final guest = OfficeProgressRepository(
     read: (key) => key == OfficeProgressRepository.saveKey
@@ -716,6 +870,27 @@ class _Harness {
     controller.dispose();
     await auth.close();
     client.close();
+  }
+}
+
+/// The same provider on a phone that can also sign in with its own wallet.
+class _WalletAuth extends _Auth implements WalletSignInAuth {
+  PracticeSignInResult walletResult = PracticeSignInResult.cancelled;
+  int opened = 0;
+
+  @override
+  bool walletSignInAvailable = true;
+  @override
+  bool usesOwnWallet = false;
+  @override
+  Future<PracticeSignInResult> signInWithWallet() async {
+    opened++;
+    if (walletResult == PracticeSignInResult.signedIn) {
+      usesOwnWallet = true;
+      state = const PracticeAuthState.signedIn(_subject);
+      _events.add(state);
+    }
+    return walletResult;
   }
 }
 

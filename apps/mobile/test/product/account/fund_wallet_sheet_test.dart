@@ -47,6 +47,8 @@ class _Account extends ChangeNotifier implements AccountController {
   int refreshes = 0;
   bool setupThrows = false, fundingEnabled = false, pendingFunding = false;
   @override
+  bool usesOwnWallet = false;
+  @override
   Future<bool> externalFundingAvailable() async => fundingEnabled;
   @override
   Future<bool> hasPendingIncomingFunding() async => pendingFunding;
@@ -145,6 +147,12 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await mount(tester, card: true);
     expect(find.text('Cash'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    // Card checkout proves a provider wallet, which this account does not have.
+    account.usesOwnWallet = true;
+    await mount(tester, card: true);
+    expect(find.text('Cash'), findsNothing);
+    expect(find.byKey(const ValueKey('wallet-deposit-qr')), findsOneWidget);
     await clean(tester);
   });
   for (final width in [320.0, 390.0]) {

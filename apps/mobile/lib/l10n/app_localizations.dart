@@ -5068,6 +5068,30 @@ abstract class AppLocalizations {
   /// **'Sign-in is unavailable right now.'**
   String get signInUnavailable;
 
+  /// Error on the sign-in page when Google, X or email sign-in failed for a reason other than the person cancelling. A 'Continue with a wallet' button sits right below it. The second sentence is for people who already have an account: a wallet would open a separate one.
+  ///
+  /// In en, this message translates to:
+  /// **'This sign-in method is having issues for new users. Already have an account? Try again in a few minutes.'**
+  String get signInErrorProviderTrouble;
+
+  /// Button on the sign-in page. Opens the Solana wallet app already on the phone and signs in with it, instead of Google, X or email.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue with a wallet'**
+  String get signInContinueWithWallet;
+
+  /// Error on the sign-in page after tapping 'Continue with a wallet' on a phone with no Solana wallet app.
+  ///
+  /// In en, this message translates to:
+  /// **'No Solana wallet found on this phone. Install one, then try again.'**
+  String get signInErrorNoWallet;
+
+  /// Error on the sign-in page after tapping 'Continue with a wallet' when the wallet or the server did not complete the sign-in.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t sign in with that wallet. Try again.'**
+  String get signInErrorWallet;
+
   /// Error under the email field on the sign-in page when what was typed is not a complete email address.
   ///
   /// In en, this message translates to:
@@ -6325,7 +6349,7 @@ abstract class AppLocalizations {
   /// Privacy notice paragraph about sign-in. Privy is a sign-in provider (proper noun). Legal text: translate faithfully and plainly, keep every obligation and warning.
   ///
   /// In en, this message translates to:
-  /// **'Sign-in uses Privy and the email or social provider you choose. Trimmy receives account identifiers, session credentials and available linked-account details, such as your email, handle or profile image, to authenticate you and recover your progress. Continuing as a guest creates a separate session; guest activity can also be stored on our server. Signing in can link that progress to your account.'**
+  /// **'Sign-in uses Privy and the email or social provider you choose. Trimmy receives account identifiers, session credentials and available linked-account details, such as your email, handle or profile image, to authenticate you and recover your progress. If you continue with your own Solana wallet instead, Trimmy receives its public address and a signed sign-in message, and no email or social account. Continuing as a guest creates a separate session; guest activity can also be stored on our server. Signing in can link that progress to your account.'**
   String get infoPrivacyAccountBody;
 
   /// Privacy notice paragraph under "Practice and Career". Trims are the game points (never translated). Legal text: translate faithfully and plainly.
@@ -6355,7 +6379,7 @@ abstract class AppLocalizations {
   /// Privacy notice paragraph about wallets. Privy and Solana are proper nouns. Legal text: translate faithfully and plainly, keep every warning.
   ///
   /// In en, this message translates to:
-  /// **'Privy supplies the embedded wallet and signing interface. Trimmy uses your public Solana address to read balances, request quotes and prepare reviewed transactions. Our server receives signed transactions for submission and stores order terms, transaction references and status. Wallet addresses, token amounts and transaction signatures are public on the blockchain. Closing Trimmy cannot erase those records.'**
+  /// **'Privy supplies the embedded wallet and signing interface. If you signed in with your own wallet, that wallet app holds your keys and asks you to approve each transaction. Trimmy uses your public Solana address to read balances, request quotes and prepare reviewed transactions. Our server receives signed transactions for submission and stores order terms, transaction references and status. Wallet addresses, token amounts and transaction signatures are public on the blockchain. Closing Trimmy cannot erase those records.'**
   String get infoPrivacyWalletsBody;
 
   /// Section heading on the Privacy notice page, about adding money to the wallet through Crossmint.

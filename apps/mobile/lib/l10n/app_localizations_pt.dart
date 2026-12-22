@@ -3172,6 +3172,21 @@ class AppLocalizationsPt extends AppLocalizations {
   String get signInUnavailable => 'O login não está disponível agora.';
 
   @override
+  String get signInErrorProviderTrouble =>
+      'Este método de login está com problemas para novos usuários. Já tem uma conta? Tente de novo em alguns minutos.';
+
+  @override
+  String get signInContinueWithWallet => 'Continuar com uma carteira';
+
+  @override
+  String get signInErrorNoWallet =>
+      'Não encontramos uma carteira Solana neste celular. Instale uma e tente de novo.';
+
+  @override
+  String get signInErrorWallet =>
+      'Não conseguimos entrar com essa carteira. Tente de novo.';
+
+  @override
   String get signInErrorEmailInvalid => 'Digite um e-mail completo.';
 
   @override
@@ -3990,7 +4005,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get infoPrivacyAccountBody =>
-      'O login usa a Privy e o provedor de e-mail ou rede social que você escolher. O Trimmy recebe identificadores de conta, credenciais de sessão e os dados disponíveis das contas vinculadas, como seu e-mail, nome de usuário ou foto de perfil, para autenticar você e recuperar seu progresso. Continuar como convidado cria uma sessão separada; a atividade como convidado também pode ser armazenada no nosso servidor. Ao entrar, esse progresso pode ser vinculado à sua conta.';
+      'O login usa a Privy e o provedor de e-mail ou rede social que você escolher. O Trimmy recebe identificadores de conta, credenciais de sessão e os dados disponíveis das contas vinculadas, como seu e-mail, nome de usuário ou foto de perfil, para autenticar você e recuperar seu progresso. Se você continuar com sua própria carteira Solana, o Trimmy recebe o endereço público dela e uma mensagem de login assinada, sem e-mail nem conta social. Continuar como convidado cria uma sessão separada; a atividade como convidado também pode ser armazenada no nosso servidor. Ao entrar, esse progresso pode ser vinculado à sua conta.';
 
   @override
   String get infoPrivacyPracticeBody =>
@@ -4008,7 +4023,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get infoPrivacyWalletsBody =>
-      'A Privy fornece a carteira integrada e a interface de assinatura. O Trimmy usa seu endereço público na Solana para ler saldos, pedir cotações e preparar as transações que você revisa. Nosso servidor recebe as transações assinadas para envio e armazena os termos da ordem, as referências da transação e o status. Endereços de carteira, quantidades de tokens e assinaturas de transações são públicos na blockchain. Encerrar o Trimmy não pode apagar esses registros.';
+      'A Privy fornece a carteira integrada e a interface de assinatura. Se você entrou com sua própria carteira, esse app guarda suas chaves e pede que você aprove cada transação. O Trimmy usa seu endereço público na Solana para ler saldos, pedir cotações e preparar as transações que você revisa. Nosso servidor recebe as transações assinadas para envio e armazena os termos da ordem, as referências da transação e o status. Endereços de carteira, quantidades de tokens e assinaturas de transações são públicos na blockchain. Encerrar o Trimmy não pode apagar esses registros.';
 
   @override
   String get infoPrivacyFundingTitle => 'Adicionar dinheiro';

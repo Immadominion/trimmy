@@ -57,6 +57,7 @@ class _FundWalletSheetState extends State<FundWalletSheet>
   }
 
   Future<void> _checkCard() async {
+    if (widget.account.usesOwnWallet) return;
     final available = await widget.cardAvailable(widget.account);
     if (mounted && available) setState(() => _cardAvailable = true);
   }

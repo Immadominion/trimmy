@@ -53,7 +53,9 @@ class ServerAccountBindingStore {
   Future<void> _queue = Future<void>.value();
 
   String keyFor(String subject) {
-    if (RegExp(r'did:privy:[A-Za-z0-9]{1,128}').stringMatch(subject) !=
+    if (RegExp(
+          r'did:privy:[A-Za-z0-9]{1,128}|solana:[1-9A-HJ-NP-Za-km-z]{32,44}',
+        ).stringMatch(subject) !=
         subject) {
       throw const PracticeSyncException('PRACTICE_BINDING_SUBJECT_INVALID');
     }

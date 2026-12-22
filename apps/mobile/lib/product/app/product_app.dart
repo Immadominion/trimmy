@@ -1551,7 +1551,10 @@ class _ProductExperienceState extends State<ProductExperience>
       if (widget.holdStartupPresentation) return const SizedBox.expand();
       final account = widget.account;
       final phase = account?.phase;
-      if (_needsAccountChoice && phase != AccountPhase.initializing) {
+      // A provider that did not start says nothing about who this is. Trying to
+      // open Trimmy again cannot help, but the wallet or a guest desk can.
+      if (_needsAccountChoice && phase != AccountPhase.initializing ||
+          account?.signInProviderFailed == true) {
         _entryAccountGateOpen = true;
         return ProductSignInScreen(
           key: const ValueKey('startup-sign-in-gate'),
@@ -1689,6 +1692,7 @@ class _ProductExperienceState extends State<ProductExperience>
           _guestAccessApproved = true;
           _entryAccountGateOpen = false;
         });
+        widget.account?.continueAsGuest();
       }
     } catch (_) {
       if (mounted) _message(context.l10n.appGuestChoiceNotSaved);
