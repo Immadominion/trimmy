@@ -3100,6 +3100,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'We couldn’t sign in with that wallet. Try again.';
 
   @override
+  String get signInWaitingTitle => 'Still connecting';
+
+  @override
+  String get signInWaitingBody =>
+      'This is taking longer than usual. If you have an account here, you’re still signed in. Trimmy opens by itself once it connects.';
+
+  @override
+  String get signInWaitingOther => 'Sign in another way';
+
+  @override
   String get signInErrorEmailInvalid => 'Enter a full email address.';
 
   @override

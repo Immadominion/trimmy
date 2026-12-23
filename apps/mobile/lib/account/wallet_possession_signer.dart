@@ -11,7 +11,7 @@ abstract interface class WalletPossessionSigner {
   });
 }
 
-/// Privy Flutter 0.10.2 returns standard base64. The Trimmy API expects base58.
+/// Privy Flutter 0.11.0 returns standard base64. The Trimmy API expects base58.
 /// This checks encoding and byte count only; the server verifies the signature.
 String walletPossessionSignatureFromBase64(String value) {
   const invalid = WalletPossessionException(

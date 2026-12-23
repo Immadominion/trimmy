@@ -3187,6 +3187,16 @@ class AppLocalizationsPt extends AppLocalizations {
       'Não conseguimos entrar com essa carteira. Tente de novo.';
 
   @override
+  String get signInWaitingTitle => 'Ainda conectando';
+
+  @override
+  String get signInWaitingBody =>
+      'Está demorando mais que o normal. Se você já tem uma conta aqui, seu login continua ativo. O Trimmy abre sozinho quando conectar.';
+
+  @override
+  String get signInWaitingOther => 'Entrar de outro jeito';
+
+  @override
   String get signInErrorEmailInvalid => 'Digite um e-mail completo.';
 
   @override

@@ -1551,6 +1551,21 @@ class _ProductExperienceState extends State<ProductExperience>
       if (widget.holdStartupPresentation) return const SizedBox.expand();
       final account = widget.account;
       final phase = account?.phase;
+      if (account?.signInWaiting == true) {
+        return ProductStatePage(
+          key: const ValueKey('sign-in-waiting'),
+          artwork: const TrimmyLiquidMark(size: 112),
+          title: context.l10n.signInWaitingTitle,
+          message: context.l10n.signInWaitingBody,
+          actions: [
+            ProductButton(
+              label: context.l10n.signInWaitingOther,
+              secondary: true,
+              onPressed: account!.signInAnotherWay,
+            ),
+          ],
+        );
+      }
       // A provider that did not start says nothing about who this is. Trying to
       // open Trimmy again cannot help, but the wallet or a guest desk can.
       if (_needsAccountChoice && phase != AccountPhase.initializing ||

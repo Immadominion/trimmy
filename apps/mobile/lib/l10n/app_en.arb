@@ -4152,6 +4152,18 @@
   "@signInErrorWallet": {
     "description": "Error on the sign-in page after tapping 'Continue with a wallet' when the wallet or the server did not complete the sign-in."
   },
+  "signInWaitingTitle": "Still connecting",
+  "@signInWaitingTitle": {
+    "description": "Title of a full page shown while the app starts and the sign-in service is slow or cannot be reached. Not an error: it keeps trying by itself."
+  },
+  "signInWaitingBody": "This is taking longer than usual. If you have an account here, you’re still signed in. Trimmy opens by itself once it connects.",
+  "@signInWaitingBody": {
+    "description": "Text under signInWaitingTitle. The person may already have an account on this phone. They must not think they were signed out, or make a second account."
+  },
+  "signInWaitingOther": "Sign in another way",
+  "@signInWaitingOther": {
+    "description": "Quiet button under signInWaitingBody, for someone who would rather not wait. Opens the normal sign-in page."
+  },
   "signInErrorEmailInvalid": "Enter a full email address.",
   "@signInErrorEmailInvalid": {
     "description": "Error under the email field on the sign-in page when what was typed is not a complete email address."

@@ -390,6 +390,60 @@ void main() {
     expect(account.phase, AccountPhase.error);
   });
 
+  testWidgets('a slow start is not a sign-in problem', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'trimmy.product.introduction-exited.v1': true,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    final auth = _DownAuth()..state = const PracticeAuthState.waiting();
+    final client = MockClient((_) async => http.Response('', 503));
+    final account = AccountController(
+      auth: auth,
+      guestRepository: OfficeProgressRepository.fromPreferences(preferences),
+      store: _MemorySyncStore(),
+      httpClient: client,
+      baseUri: Uri.parse('https://api.trimmy.test'),
+      guestSessions: _ExpiredGuests(GuestSessionFailure.offline),
+    );
+    addTearDown(() async {
+      account.dispose();
+      await auth.close();
+      client.close();
+    });
+    await account.initialize();
+    // Like the account host, which rebuilds the app when the account changes.
+    await tester.pumpWidget(
+      ListenableBuilder(
+        listenable: account,
+        builder: (context, _) => StockResearchHost(
+          config: StockResearchConfig.parse(apiUrl: ''),
+          child: TrimmyProductApp(
+            preferences: preferences,
+            account: account,
+            accountConfigurationFailed: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Still connecting'), findsOneWidget);
+    expect(find.textContaining('having issues'), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-wallet')), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-later')), findsNothing);
+
+    await tester.tap(find.text('Sign in another way'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Still connecting'), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-wallet')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final returning in [false, true]) {
     testWidgets('a provider that is down leaves a way in '
         '(${returning ? 'used before' : 'fresh install'})', (tester) async {

@@ -34,9 +34,16 @@ PracticeAuth createPracticeAuth(PracticeAccountConfig config) {
 }
 
 class PrivySdkState {
-  const PrivySdkState({required this.ready, this.subject});
+  const PrivySdkState({
+    required this.ready,
+    this.subject,
+    this.unverified = false,
+  });
   final bool ready;
   final String? subject;
+
+  /// A saved sign-in exists, but the provider could not be reached to check it.
+  final bool unverified;
 }
 
 class PrivySdkLogin {
@@ -64,6 +71,11 @@ abstract interface class PrivySdkFacade {
   Future<String?> identityToken(String expectedSubject);
 }
 
+/// Optional capability: asks the provider again about an unverified sign-in.
+abstract interface class PrivySessionRecheckFacade {
+  Future<void> recheckSession();
+}
+
 /// Optional capability: existing authentication-only facades need no wallet API.
 abstract interface class PrivyWalletSigningFacade {
   Future<String> signWalletPossession({
@@ -79,6 +91,7 @@ abstract interface class PrivyWalletSetupFacade {
 class NativePrivySdkFacade
     implements
         PrivySdkFacade,
+        PrivySessionRecheckFacade,
         PrivyWalletSigningFacade,
         PrivyWalletSetupFacade,
         DeviceWallets,
@@ -105,12 +118,15 @@ class NativePrivySdkFacade
   PrivySdkState _map(privy.AuthState state) => PrivySdkState(
     ready: state is! privy.NotReady,
     subject: state is privy.Authenticated ? state.user.id : null,
+    unverified: state is privy.AuthenticatedUnverified,
   );
 
   @override
   Stream<PrivySdkState> get changes => _privy.authStateStream.map(_map);
   @override
   Future<PrivySdkState> readState() async => _map(await _privy.getAuthState());
+  @override
+  Future<void> recheckSession() => _privy.onNetworkRestored();
   @override
   Future<void> logout() => _privy.logout();
 
@@ -330,7 +346,7 @@ class NativePrivySdkFacade
   }
 
   /// The same lazy SDK instance used for sign-in supplies the existing wallet.
-  /// Flutter 0.10.2 passes base64 straight to the native Solana provider and
+  /// Flutter 0.11.0 passes base64 straight to the native Solana provider and
   /// returns a base64 signature. See Privy's Flutter quickstart, Solana section:
   /// https://docs.privy.io/basics/flutter/quickstart
   @override
@@ -427,7 +443,7 @@ class NativePrivySdkFacade
     return wallets.single;
   }
 
-  // Flutter 0.10.2 discards the native OAuth error type/code and exposes only a
+  // Flutter 0.11.0 discards the native OAuth error type/code and exposes only a
   // localized message. Recognize explicit cancellation wording conservatively;
   // unknown/localized cancellation is a sanitized failure, never success.
   // Android privy-core 0.15.0 reports "OAuth flow cancelled by user" when the
@@ -474,6 +490,14 @@ class PrivyPracticeAuth
   /// the verifier; this local check only binds the token to the subject.
   static const clockSkewTolerance = Duration(minutes: 5);
 
+  /// The provider checks again by itself only when the phone's connection drops
+  /// and returns, so a check that timed out on a weak one is asked for here.
+  static const recheckDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 15),
+  ];
+
   final String appId;
   final PrivySdkFacade _sdk;
   final DateTime Function() _now;
@@ -490,6 +514,8 @@ class PrivyPracticeAuth
   bool _canRestore = true;
   int _generation = 0;
   int _eventVersion = 0;
+  int _rechecks = 0;
+  Timer? _recheckTimer;
 
   @override
   Future<String> signOnrampOwnership({
@@ -587,6 +613,16 @@ class PrivyPracticeAuth
 
   void _acceptSnapshot(PrivySdkState snapshot) {
     if (!snapshot.ready) return;
+    if (snapshot.unverified) {
+      // Somebody is signed in here; only the check is missing. The right to
+      // restore them is kept for when it succeeds.
+      if (_canRestore) {
+        _set(const PracticeAuthState.waiting());
+        _scheduleRecheck();
+      }
+      return;
+    }
+    _recheckTimer?.cancel();
     final subject = snapshot.subject;
     if (subject == null) {
       _canRestore = false;
@@ -603,6 +639,26 @@ class PrivyPracticeAuth
       // invalidates this session; only a fresh explicit login may accept a DID.
       _set(const PracticeAuthState.signedOut());
     }
+  }
+
+  void _scheduleRecheck() {
+    final sdk = _sdk;
+    if (_closed || sdk is! PrivySessionRecheckFacade) return;
+    _recheckTimer?.cancel();
+    final delay =
+        recheckDelays[_rechecks.clamp(0, recheckDelays.length - 1).toInt()];
+    _recheckTimer = Timer(delay, () async {
+      _rechecks++;
+      try {
+        await (sdk as PrivySessionRecheckFacade).recheckSession();
+      } catch (error) {
+        _diag('recheck failed ${error.runtimeType}');
+      }
+      // Still unverified schedules the next one.
+      if (_state.status == PracticeAuthStatus.waiting) {
+        await _refreshFromEvent();
+      }
+    });
   }
 
   Future<void> _refreshFromEvent() async {
@@ -682,12 +738,17 @@ class PrivyPracticeAuth
       return PracticeSignInResult.signedIn;
     }
     _loginPending = true;
+    // A sign-in that is only waiting to be checked survives an attempt that
+    // comes to nothing. Signing out, or in as someone, ends it.
+    var held = _state.status == PracticeAuthStatus.waiting;
     _canRestore = false;
+    _recheckTimer?.cancel();
     final generation = ++_generation;
     _set(const PracticeAuthState.signedOut());
     try {
       final result = await attempt();
       if (!_current(generation)) return PracticeSignInResult.sessionChanged;
+      held = held && result.subject == null;
       if (result.cancelled) {
         _diag('sign-in cancelled');
         return PracticeSignInResult.cancelled;
@@ -711,6 +772,10 @@ class PrivyPracticeAuth
           : PracticeSignInResult.sessionChanged;
     } finally {
       _loginPending = false;
+      if (held && _current(generation)) {
+        _canRestore = true;
+        unawaited(_refreshFromEvent());
+      }
     }
   }
 
@@ -719,6 +784,7 @@ class PrivyPracticeAuth
     if (_closed) return Future.value();
     _generation++;
     _canRestore = false;
+    _recheckTimer?.cancel();
     _set(const PracticeAuthState.signedOut());
     return _logout ??= _nativeLogout().whenComplete(() => _logout = null);
   }
@@ -992,6 +1058,7 @@ class PrivyPracticeAuth
     _closed = true;
     _generation++;
     _state = const PracticeAuthState.signedOut();
+    _recheckTimer?.cancel();
     await _subscription?.cancel();
     await _changes.close();
   }

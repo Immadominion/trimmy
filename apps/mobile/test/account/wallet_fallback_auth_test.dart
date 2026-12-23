@@ -311,12 +311,31 @@ void main() {
   });
 
   group('the provider is down', () {
-    test('one that never answers is reported failed, not signed out', () async {
+    test('one that is slow is waited for, not failed or signed out', () async {
       provider.start = () => Completer<void>().future;
       build(const Duration(milliseconds: 20));
       await auth.initialize();
-      expect(seen, [const PracticeAuthState.failed()]);
+      expect(seen, [const PracticeAuthState.waiting()]);
       expect(auth.walletSignInAvailable, isTrue);
+    });
+
+    test('nobody is waited for after a sign-out it missed', () async {
+      provider.start = () => Completer<void>().future;
+      store.owed = true;
+      build(const Duration(milliseconds: 20));
+      await auth.initialize();
+      expect(seen, [const PracticeAuthState.failed()]);
+
+      // It holds the account but could not check it: the same promise.
+      provider = Provider();
+      provider.start = () async =>
+          provider.emit(const PracticeAuthState.waiting());
+      build();
+      await auth.initialize();
+      await pumpEventQueue();
+      expect(auth.state, const PracticeAuthState.signedOut());
+      expect(provider.calls, contains('signOut'));
+      expect(store.owed, isTrue, reason: 'only the next start proves it');
     });
 
     test('a late answer still brings the user back', () async {

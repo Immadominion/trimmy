@@ -262,14 +262,11 @@ class TradePushController extends ChangeNotifier {
     final access = await identity()!.identityToken();
     if (!_current(owner, generation)) return;
     final url = origin.resolve('/v1/notifications/devices/$installation');
-    final headers = {
-      'authorization': 'Bearer $access',
-      'content-type': 'application/json',
-    };
+    final headers = {'authorization': 'Bearer $access'};
     Future<http.Response> put(String? lang) => _client
         .put(
           url,
-          headers: headers,
+          headers: {...headers, 'content-type': 'application/json'},
           body: jsonEncode({
             'token': token,
             'platform': device.platform,
@@ -279,6 +276,7 @@ class TradePushController extends ChangeNotifier {
         .timeout(const Duration(seconds: 10));
     final lang = _languageRefused ? null : language?.call();
     var response = token == null
+        // No body, so no content type: the API refuses one without the other.
         ? await _client
               .delete(url, headers: headers)
               .timeout(const Duration(seconds: 10))
