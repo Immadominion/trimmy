@@ -89,6 +89,21 @@ class FakeSdk implements PrivySdkFacade {
   }
 }
 
+/// A provider that can be asked again about a sign-in it could not check.
+class RecheckingSdk extends FakeSdk implements PrivySessionRecheckFacade {
+  RecheckingSdk() {
+    current = unverified;
+  }
+  static const unverified = PrivySdkState(ready: true, unverified: true);
+  int rechecks = 0;
+  void Function()? onRecheck;
+  @override
+  Future<void> recheckSession() async {
+    rechecks++;
+    onRecheck?.call();
+  }
+}
+
 Future<void> settle() async {
   for (var i = 0; i < 8; i++) {
     await Future<void>.delayed(Duration.zero);
@@ -203,6 +218,98 @@ void main() {
       await auth.close();
     },
   );
+
+  group('a sign-in the provider could not check', () {
+    late RecheckingSdk sdk;
+    late PrivyPracticeAuth auth;
+    late List<PracticeAuthStatus> seen;
+    setUp(() {
+      sdk = RecheckingSdk();
+      auth = PrivyPracticeAuth(appId: appId, sdk: sdk, now: () => now);
+      seen = [];
+      auth.changes.listen((state) => seen.add(state.status));
+    });
+    tearDown(() => auth.close());
+
+    test('is waited for, never signed out, and comes back', () async {
+      await auth.initialize();
+      expect(auth.state, const PracticeAuthState.waiting());
+      expect(await auth.identityToken(expectedSubject: subjectA), isNull);
+      expect(sdk.tokens, 0);
+      sdk.emit(const PrivySdkState(ready: true, subject: subjectA));
+      await settle();
+      expect(auth.state, const PracticeAuthState.signedIn(subjectA));
+      expect(seen, isNot(contains(PracticeAuthStatus.signedOut)));
+    });
+
+    testWidgets('is checked again until the provider answers', (tester) async {
+      await auth.initialize();
+      sdk.onRecheck = () {
+        if (sdk.rechecks < 5) throw StateError('timed out');
+        sdk.emit(const PrivySdkState(ready: true, subject: subjectA));
+      };
+      const moment = Duration(milliseconds: 1);
+      for (final (check, seconds) in [2, 5, 15, 15, 15].indexed) {
+        expect(auth.state, const PracticeAuthState.waiting());
+        await tester.pump(Duration(seconds: seconds) - moment);
+        expect(sdk.rechecks, check);
+        await tester.pump(moment);
+        expect(sdk.rechecks, check + 1);
+      }
+      await tester.pump();
+      expect(auth.state, const PracticeAuthState.signedIn(subjectA));
+      await tester.pump(const Duration(minutes: 5));
+      expect(sdk.rechecks, 5, reason: 'nothing left to check');
+    });
+
+    test('that turns out to be ended is signed out', () async {
+      await auth.initialize();
+      sdk.emit(const PrivySdkState(ready: true));
+      await settle();
+      expect(auth.state, const PracticeAuthState.signedOut());
+    });
+
+    test('survives another sign-in that was cancelled or failed', () async {
+      for (final result in [
+        const PrivySdkLogin.cancelled(),
+        const PrivySdkLogin.failed(),
+      ]) {
+        await auth.initialize();
+        sdk.login = () async => result;
+        await auth.signInWithX();
+        await settle();
+        expect(auth.state, const PracticeAuthState.waiting());
+      }
+      sdk.emit(const PrivySdkState(ready: true, subject: subjectA));
+      await settle();
+      expect(auth.state, const PracticeAuthState.signedIn(subjectA));
+    });
+
+    testWidgets('never comes back over a sign-out or another account', (
+      tester,
+    ) async {
+      await auth.initialize();
+      await auth.signOut();
+      sdk.emit(RecheckingSdk.unverified);
+      await tester.pump(const Duration(minutes: 1));
+      sdk.emit(const PrivySdkState(ready: true, subject: subjectA));
+      await tester.pump();
+      expect(auth.state, const PracticeAuthState.signedOut());
+      expect(sdk.rechecks, 0);
+
+      final second = RecheckingSdk();
+      final other = PrivyPracticeAuth(appId: appId, sdk: second);
+      addTearDown(other.close);
+      await other.initialize();
+      expect(await other.signInWithX(), PracticeSignInResult.signedIn);
+      second.emit(RecheckingSdk.unverified);
+      await tester.pump(const Duration(minutes: 1));
+      expect(other.state, const PracticeAuthState.signedIn(subjectA));
+      second.emit(const PrivySdkState(ready: true, subject: subjectB));
+      await tester.pump();
+      expect(other.state, const PracticeAuthState.signedOut());
+    });
+  });
 
   test('explicit login, cancellation and failure remain distinct', () async {
     final sdk = FakeSdk();

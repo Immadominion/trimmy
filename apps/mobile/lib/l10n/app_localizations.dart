@@ -5092,6 +5092,24 @@ abstract class AppLocalizations {
   /// **'We couldn’t sign in with that wallet. Try again.'**
   String get signInErrorWallet;
 
+  /// Title of a full page shown while the app starts and the sign-in service is slow or cannot be reached. Not an error: it keeps trying by itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Still connecting'**
+  String get signInWaitingTitle;
+
+  /// Text under signInWaitingTitle. The person may already have an account on this phone. They must not think they were signed out, or make a second account.
+  ///
+  /// In en, this message translates to:
+  /// **'This is taking longer than usual. If you have an account here, you’re still signed in. Trimmy opens by itself once it connects.'**
+  String get signInWaitingBody;
+
+  /// Quiet button under signInWaitingBody, for someone who would rather not wait. Opens the normal sign-in page.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in another way'**
+  String get signInWaitingOther;
+
   /// Error under the email field on the sign-in page when what was typed is not a complete email address.
   ///
   /// In en, this message translates to:

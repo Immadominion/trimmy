@@ -221,6 +221,12 @@ class AccountController extends ChangeNotifier {
     return auth is WalletSignInAuth && (auth as WalletSignInAuth).usesOwnWallet;
   }
 
+  /// The provider is slow, or could not check the sign-in it holds. It answers
+  /// later by itself, so nobody is asked to sign in again meanwhile.
+  bool get signInWaiting =>
+      _phase == AccountPhase.initializing &&
+      _auth.state.status == PracticeAuthStatus.waiting;
+
   /// The sign-in provider itself could not start on this phone.
   bool get signInProviderFailed =>
       _phase == AccountPhase.error && _errorCode == 'PRACTICE_AUTH_UNAVAILABLE';
@@ -584,6 +590,9 @@ class AccountController extends ChangeNotifier {
     switch (state.status) {
       case PracticeAuthStatus.initializing:
         return;
+      case PracticeAuthStatus.waiting:
+        // Past the start, the person already chose something else to do.
+        if (signInWaiting) _notify();
       case PracticeAuthStatus.disabled:
       case PracticeAuthStatus.signedOut:
         _showGuest();
@@ -1297,6 +1306,13 @@ class AccountController extends ChangeNotifier {
       return response.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// The user would rather not wait. A late answer still brings them back.
+  void signInAnotherWay() {
+    if (!_disposed && signInWaiting) {
+      _authFailure('PRACTICE_AUTH_UNAVAILABLE');
     }
   }
 

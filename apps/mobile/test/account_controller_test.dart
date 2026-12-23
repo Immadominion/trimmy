@@ -1754,6 +1754,30 @@ void main() {
     },
   );
 
+  test('a slow provider is waited for, and a late answer opens it', () async {
+    for (final impatient in [false, true]) {
+      final h = _Harness(authState: const PracticeAuthState.waiting());
+      await h.controller.initialize();
+      expect(h.controller.phase, AccountPhase.initializing);
+      expect(h.controller.signInWaiting, isTrue);
+      expect(h.controller.signInProviderFailed, isFalse);
+      if (impatient) {
+        h.controller.signInAnotherWay();
+        expect(h.controller.signInProviderFailed, isTrue);
+        h.auth.emit(const PracticeAuthState.waiting());
+        expect(h.controller.signInWaiting, isFalse);
+        expect(h.controller.signInProviderFailed, isTrue);
+      }
+      h.auth.emit(const PracticeAuthState.signedIn('A'));
+      await _settle();
+      expect(h.controller.phase, AccountPhase.active);
+      expect(h.controller.signInWaiting, isFalse);
+      h.controller.signInAnotherWay();
+      expect(h.controller.phase, AccountPhase.active);
+      await h.close();
+    }
+  });
+
   test(
     'a guest desk opens only when the user asks, or the provider says',
     () async {

@@ -3192,6 +3192,16 @@ class AppLocalizationsEs extends AppLocalizations {
       'No pudimos iniciar sesión con esa billetera. Inténtalo de nuevo.';
 
   @override
+  String get signInWaitingTitle => 'Seguimos conectando';
+
+  @override
+  String get signInWaitingBody =>
+      'Está tardando más de lo normal. Si ya tienes una cuenta aquí, tu sesión sigue abierta. Trimmy se abre solo cuando se conecte.';
+
+  @override
+  String get signInWaitingOther => 'Iniciar sesión de otra forma';
+
+  @override
   String get signInErrorEmailInvalid =>
       'Ingresa un correo electrónico completo.';
 

@@ -239,8 +239,8 @@ class WalletFallbackAuth
   final WalletSessionStore _store;
   final DateTime Function() _now;
 
-  /// After this long without an answer the provider counts as failed, so the
-  /// sign-in page can offer the wallet. A late answer is still accepted.
+  /// After this long without an answer the app says it is still waiting, and
+  /// offers another way in. A late answer is still accepted.
   final Duration _providerWait;
 
   final _changes = StreamController<PracticeAuthState>.broadcast(sync: true);
@@ -273,6 +273,10 @@ class WalletFallbackAuth
   @override
   bool get usesOwnWallet => _session != null;
 
+  static bool _holdsAccount(PracticeAuthState provider) =>
+      provider.status == PracticeAuthStatus.signedIn ||
+      provider.status == PracticeAuthStatus.waiting;
+
   void _publish() {
     // One result per attempt: nothing the provider says midway is shown.
     if (_closed || _signingIn) return;
@@ -281,14 +285,17 @@ class WalletFallbackAuth
     if (session == null &&
         _providerSignOutOwed &&
         !_providerSigningIn &&
-        provider.status == PracticeAuthStatus.signedIn) {
+        _holdsAccount(provider)) {
       unawaited(_endProvider());
       provider = const PracticeAuthState.signedOut();
     }
     final next = session != null
         ? PracticeAuthState.signedIn(session.subject)
         : _providerSilent && provider.status == PracticeAuthStatus.initializing
-        ? const PracticeAuthState.failed()
+        // Nobody is brought back after a sign-out, so there is no one to wait for.
+        ? _providerSignOutOwed
+              ? const PracticeAuthState.failed()
+              : const PracticeAuthState.waiting()
         : provider;
     if (next == _state) return;
     _state = next;
@@ -448,7 +455,7 @@ class WalletFallbackAuth
       // The provider answers "signed in" at once for an account it still holds,
       // so one that was signed out of has to be gone before a new attempt.
       if (_providerSignOutOwed &&
-          _provider.state.status == PracticeAuthStatus.signedIn &&
+          _holdsAccount(_provider.state) &&
           !await _endProvider()) {
         return PracticeSignInResult.failed;
       }

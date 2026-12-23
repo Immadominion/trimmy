@@ -3185,6 +3185,16 @@ class AppLocalizationsFr extends AppLocalizations {
       'Impossible de te connecter avec ce portefeuille. Réessaie.';
 
   @override
+  String get signInWaitingTitle => 'Connexion en cours';
+
+  @override
+  String get signInWaitingBody =>
+      'C’est plus long que d’habitude. Si tu as déjà un compte ici, ta session est toujours ouverte. Trimmy s’ouvre tout seul une fois connecté.';
+
+  @override
+  String get signInWaitingOther => 'Se connecter autrement';
+
+  @override
   String get signInErrorEmailInvalid => 'Saisis une adresse e-mail complète.';
 
   @override

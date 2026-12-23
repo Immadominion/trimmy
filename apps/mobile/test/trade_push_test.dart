@@ -261,6 +261,12 @@ void main() {
       await controller.refresh();
       expect(controller.enabled, false);
       expect(requests.last.method, 'DELETE');
+      // The API answers 400 to a content type without a body.
+      expect(requests.last.body, isEmpty);
+      expect(requests.last.headers, isNot(contains('content-type')));
+      expect(requests.last.headers['authorization'], 'Bearer verified-token');
+      final put = requests.lastWhere((r) => r.method == 'PUT');
+      expect(put.headers['content-type'], startsWith('application/json'));
       expect(device.disabled, greaterThan(0));
       expect(device.prompts, oldPrompts);
     },
