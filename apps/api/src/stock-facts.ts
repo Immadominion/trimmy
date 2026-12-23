@@ -286,12 +286,21 @@ export class TokensStockFacts implements StockFactsReader {
     url.search = new URLSearchParams({q: request.query, ...(schema === 1 ? {category: 'equity'} : {}), variants: 'all',
       primaryVariantStrategy: 'liquidity', limit: String(request.limit)}).toString();
     const result = await this.#reads.read(`cards:${schema}:${request.limit}:${request.query}`, `cards:${request.query}`, async () => {
-      const received = await this.#schedule(() => this.#get(url));
+      // As in stock search, an answer across every category can include Solana's crypto asset
+      // with every liquid staking token (about 1.3 MB); it is read, then left out.
+      const received = await this.#schedule(() => this.#get(url, schema === 2 ? 2 * byteLimit : byteLimit));
       const data = record(received.payload);
       if (data['query'] !== request.query || (schema === 1 && data['category'] !== 'equity') || !Array.isArray(data['results']) ||
         data['results'].length > request.limit) invalid();
       const rows = data['results'].filter(row => schema === 1 || categories.includes(record(row)['category'] as string))
-        .map(row => stockCard(row, categories));
+        .flatMap(row => {
+          try { return [stockCard(row, categories)]; }
+          catch (error) {
+            // As in stock search, schema 2 leaves out only a malformed result.
+            if (schema === 2 && error instanceof StockFactsError && error.code === 'STOCK_FACTS_RESPONSE_INVALID') return [];
+            throw error;
+          }
+        });
       if (new Set(rows.map(row => row.assetId)).size !== rows.length) invalid();
       return Object.freeze({...this.#provenance(received), sourceUrl: received.sourceUrl, ...request, completeCatalog: false,
         results: Object.freeze(rows)}) as StockCardsPage;
@@ -433,7 +442,7 @@ export class TokensStockFacts implements StockFactsReader {
     release();
     return pending;
   }
-  async #get(url: URL): Promise<Received> {
+  async #get(url: URL, maxBytes = byteLimit): Promise<Received> {
     const started = this.#timestamp();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -457,12 +466,12 @@ export class TokensStockFacts implements StockFactsReader {
       if (!response.ok) throw new StockFactsError('STOCK_FACTS_PROVIDER_UNAVAILABLE');
       if (!/^application\/json(?:\s*;|$)/iu.test(response.headers.get('content-type') ?? '') || !response.body) invalid();
       const length = response.headers.get('content-length');
-      if (length !== null && (!/^\d+$/u.test(length) || Number(length) > byteLimit)) invalid();
+      if (length !== null && (!/^\d+$/u.test(length) || Number(length) > maxBytes)) invalid();
       reader = response.body.getReader();
       const chunks: Uint8Array[] = []; let bytes = 0;
       for (;;) {
         const part = await Promise.race([reader.read(), deadline]); if (part.done) break;
-        bytes += part.value.byteLength; if (bytes > byteLimit) invalid(); chunks.push(part.value);
+        bytes += part.value.byteLength; if (bytes > maxBytes) invalid(); chunks.push(part.value);
       }
       const payload: unknown = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));
       if (controller.signal.aborted) throw new StockFactsError('STOCK_FACTS_TIMEOUT');

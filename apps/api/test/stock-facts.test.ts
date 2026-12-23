@@ -91,6 +91,31 @@ it('cards reject a changed query, wrong category, duplicate assets, overflow, ba
   await assert.rejects(client(() => Response.json(search({results: [searchAsset(), searchAsset({assetId: 'two'})]})))
     .cards({query: 'Example', limit: 1}), codeIs('STOCK_FACTS_RESPONSE_INVALID'));
 });
+it('fund cards still load when the answer carries the oversized crypto asset, and stay bounded', async () => {
+  const fund = searchAsset({assetId: 'sp500', name: 'SP500', symbol: 'SPY', category: 'etf'});
+  const answer = (bytes: number) => ({query: 'SPY', category: null, primaryVariantStrategy: 'liquidity',
+    results: [fund, {assetId: 'solana', category: 'crypto', padding: 'x'.repeat(bytes)}]});
+  const large = answer(1_300_000);
+  const page = await client(() => Response.json(large)).cards({query: 'SPY'}, 2);
+  assert.deepEqual(page.results.map(row => row.assetId), ['sp500']);
+  assert.equal(page.results[0]!.stock?.changePercent24h, -1.25);
+  const streamed = new TextEncoder().encode(JSON.stringify(large));
+  const noLength = client(() => new Response(new ReadableStream({start(controller) { controller.enqueue(streamed); controller.close(); }}),
+    {headers: {'content-type': 'application/json'}}));
+  assert.deepEqual((await noLength.cards({query: 'SPY'}, 2)).results.map(row => row.assetId), ['sp500']);
+  await assert.rejects(client(() => Response.json(answer(2_100_000))).cards({query: 'SPY'}, 2), codeIs('STOCK_FACTS_RESPONSE_INVALID'));
+  await assert.rejects(client(() => Response.json(search({padding: 'x'.repeat(1_300_000)}))).cards({query: 'Example'}),
+    codeIs('STOCK_FACTS_RESPONSE_INVALID'));
+});
+it('schema 2 cards leave out only a malformed result, while schema 1 refuses the page', async () => {
+  const results = [searchAsset({assetId: 'sp500', symbol: 'SPY'}), searchAsset({assetId: 'broken', canonicalMarket: {price: -1}}),
+    searchAsset({assetId: 'invesco-qqq', symbol: 'QQQ'})];
+  const page = await client(() => Response.json(search({results}))).cards({query: 'Example'}, 2);
+  assert.deepEqual(page.results.map(row => row.assetId), ['sp500', 'invesco-qqq']);
+  await assert.rejects(client(() => Response.json(search({results}))).cards({query: 'Example'}), codeIs('STOCK_FACTS_RESPONSE_INVALID'));
+  await assert.rejects(client(() => Response.json(search({results: [searchAsset(), searchAsset()]}))).cards({query: 'Example'}, 2),
+    codeIs('STOCK_FACTS_RESPONSE_INVALID'));
+});
 it('facts read the detail then a seven-day 4H price chart, shorten the description and keep the sparkline ordered', async () => {
   const calls: URL[] = [];
   const api = client(url => { calls.push(url); return byPath({'/v1/assets/example-company': detail(),
